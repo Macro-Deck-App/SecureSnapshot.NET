@@ -1,0 +1,21 @@
+# IDEs and editors
+.idea/
+.vs/
+.vscode/
+*.user
+*.suo
+.claude/
+
+# System files
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
+# Build output
+[Bb]in/
+[Oo]bj/
+artifacts/
+TestResults/
+*.nupkg
+*.snupkg

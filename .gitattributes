@@ -1,0 +1,5 @@
+# Normalize line endings on commit; check out with native endings.
+* text=auto eol=lf
+
+# Format fixtures: tests compare their exact bytes.
+tests/**/Fixtures/** -text

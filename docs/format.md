@@ -1,28 +1,49 @@
 # On-disk format
 
 This is the format SecureSnapshot.NET reads and writes. It is the format Macro Deck 3 uses for its backups,
-and data written by Macro Deck since its content store shipped is readable by this library. The
+with the application-specific values made a choice of the application (see [Formats](#formats)). Data
+written by Macro Deck since its content store shipped is readable with the Macro Deck format. The
 compatibility fixtures in `tests/SecureSnapshot.Tests/Fixtures/MacroDeck` were written by Macro Deck's own
 code and are read by the tests.
-
-Every label, magic value and prefix below is part of the format, which is why several of them still carry
-the Macro Deck name. Changing one would make existing data unreadable.
 
 Notation: `||` is concatenation, `HKDF(ikm, salt, info, L)` is HKDF-SHA256 (RFC 5869) with output length `L`
 bytes (an empty salt means no salt), `AES-GCM` is AES-256-GCM with a 12-byte nonce and a 16-byte tag. Labels
 are ASCII. JSON documents are UTF-8, use camelCase property names and are read case-insensitively.
 
+## Formats
+
+The labels, the stream magic, the prefix of exported keys and the snapshot file extension belong to a format
+the application picks once. Data written under one format is readable only under the same format. Every
+label below is written with the format's `<name>`, the magic as `<magic>` and the key prefix as
+`<key prefix>`.
+
+| | Macro Deck | Created from `name` |
+| --- | --- | --- |
+| `<name>` | `MacroDeck` | `name` |
+| `<magic>` | `MDBK` | first 4 characters of `name`, upper case |
+| `<key prefix>` | `MDBK1` | `name` in upper case, then `1` |
+| Snapshot extension | `.macroDeckSnapshot` | chosen by the application |
+
+A created name is 4 to 16 ASCII letters and digits starting with a letter, and is case-sensitive in the
+labels. `MacroDeck` in any case is refused, because it would give Macro Deck's labels with another magic and
+key prefix. A snapshot extension is a dot followed by ASCII letters, digits, `-` or `_`.
+
+Every label is `<name>.` followed by a fixed suffix that differs per purpose, and the name has no dot, so two
+labels of one format never coincide. The Macro Deck format keeps its values because the data Macro Deck has
+written depends on them.
+
 ## Recovery key
 
 A recovery key is 32 random bytes from the operating system's CSPRNG.
 
-- **Key id:** `hex(HKDF(key, empty, "MacroDeck.Backup.v1.keyid", 16))`, 32 lowercase hex characters. It is
+- **Key id:** `hex(HKDF(key, empty, "<name>.Backup.v1.keyid", 16))`, 32 lowercase hex characters. It is
   stored in plaintext in manifests so a reader can tell which key a backup needs before trying one.
-- **Checksum:** `HKDF(key, empty, "MacroDeck.Backup.v1.checksum", 2)`. It catches typing errors only.
-- **Text form:** `MDBK1-` followed by the 34 bytes `key || checksum` in base32 with the alphabet
+- **Checksum:** `HKDF(key, empty, "<name>.Backup.v1.checksum", 2)`. It catches typing errors only.
+- **Text form:** `<key prefix>-` followed by the 34 bytes `key || checksum` in base32 with the alphabet
   `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, most significant bit first, the last 2 bits padded with zeros. That is
   55 characters, written in groups of five separated by `-`. A reader ignores case, whitespace, `-` and the
-  prefix, reads `O` as `0` and `I` and `L` as `1`, and refuses padding bits that are not zero.
+  prefix, reads `O` as `0` and `I` and `L` as `1`, and refuses padding bits that are not zero. The prefix is
+  compared after the same mapping, so a name containing `O`, `I` or `L` still matches.
 
 ## Encrypted stream
 
@@ -32,7 +53,7 @@ that is wrapped under a key derived from the caller's key.
 
 | Offset | Bytes | Field |
 | --- | --- | --- |
-| 0 | 4 | `MDBK` |
+| 0 | 4 | `<magic>` |
 | 4 | 1 | Version, `1` |
 | 5 | 16 | Salt |
 | 21 | 12 | Wrap nonce |
@@ -45,7 +66,7 @@ Writing a stream under `key` with associated data `ad`:
 
 1. Pick a random 16-byte salt, a random 12-byte wrap nonce, a random 32-byte data key and a random 7-byte
    nonce prefix.
-2. `kek = HKDF(key, salt, "MacroDeck.Backup.v1.kek", 32)`.
+2. `kek = HKDF(key, salt, "<name>.Backup.v1.kek", 32)`.
 3. Wrapped data key and wrap tag are `AES-GCM(kek, wrap nonce, data key, ad)`. The associated data of the
    stream is bound here and only here.
 4. The plaintext is split into segments of `2^log2` bytes. Every segment but the last is full. The last holds
@@ -142,8 +163,8 @@ store/<storeId>/objects/<contentId>
 store/<storeId>/snapshots/<yyyyMMddTHHmmssZ>-<backupId>.<extension>
 ```
 
-`storeId` and `backupId` are GUIDs as 32 lowercase hex characters. The snapshot extension is chosen by the
-application. Macro Deck uses `.macroDeckSnapshot`. Readers recognize snapshots by the extension and do not
+`storeId` and `backupId` are GUIDs as 32 lowercase hex characters. The snapshot extension is the format's.
+Readers recognize snapshots by the extension and do not
 parse the rest of the name.
 
 ### Store document
@@ -164,7 +185,7 @@ identical copy written first, so an interrupted write never leaves a store witho
 }
 ```
 
-`ciphertext || tag = AES-GCM(HKDF(recovery key, salt, "MacroDeck.BackupStore.v1.wrap", 32), nonce, store key,
+`ciphertext || tag = AES-GCM(HKDF(recovery key, salt, "<name>.BackupStore.v1.wrap", 32), nonce, store key,
 ad)` with `ad = "<version>:<storeId as 32 hex>:<recoveryKeyId>"`. The associated data binds the wrap to its
 store and to the key id it names. A document whose `storeId` does not match its folder is ignored.
 
@@ -175,15 +196,15 @@ is never wrapped under a new recovery key.
 
 From the store key:
 
-- content id key `HKDF(store key, empty, "MacroDeck.BackupStore.v1.content-id", 32)`,
-- object key `HKDF(store key, empty, "MacroDeck.BackupStore.v1.object", 32)`,
-- snapshot key `HKDF(store key, empty, "MacroDeck.BackupStore.v1.snapshot", 32)`.
+- content id key `HKDF(store key, empty, "<name>.BackupStore.v1.content-id", 32)`,
+- object key `HKDF(store key, empty, "<name>.BackupStore.v1.object", 32)`,
+- snapshot key `HKDF(store key, empty, "<name>.BackupStore.v1.snapshot", 32)`.
 
 ### Objects
 
 The content id of a piece of content is `hex(HMAC-SHA256(content id key, content))`, 64 lowercase hex
 characters. An object is an encrypted stream under the object key with the constant associated data
-`MacroDeck.BackupStore.v1.object`. Its plaintext is one marker byte, `0` for raw or `1` for Deflate
+`<name>.BackupStore.v1.object`. Its plaintext is one marker byte, `0` for raw or `1` for Deflate
 (RFC 1951), followed by the content in that encoding. Every object has its own random data key.
 
 The associated data does not name the content id, so the encryption alone does not stop one object of a

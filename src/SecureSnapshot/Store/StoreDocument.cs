@@ -34,7 +34,7 @@ internal sealed class StoreDocument
 		var nonce = RandomNumberGenerator.GetBytes(NonceBytes);
 		var ciphertext = new byte[storeKey.Length];
 		var tag = new byte[TagBytes];
-		var wrappingKey = KeyDerivation.Derive(recoveryKey.Span, salt, KeyDerivation.StoreWrapLabel);
+		var wrappingKey = KeyDerivation.Derive(recoveryKey.Span, salt, recoveryKey.Format.StoreWrapLabel);
 
 		try
 		{
@@ -86,7 +86,7 @@ internal sealed class StoreDocument
 			return null;
 		}
 
-		var wrappingKey = KeyDerivation.Derive(recoveryKey.Span, salt, KeyDerivation.StoreWrapLabel);
+		var wrappingKey = KeyDerivation.Derive(recoveryKey.Span, salt, recoveryKey.Format.StoreWrapLabel);
 		var storeKey = new byte[ciphertext.Length];
 		try
 		{

@@ -19,7 +19,7 @@ internal static class ForeignArchive
 		var keyBytes = new byte[RecoveryKey.Length];
 		key.CopyTo(keyBytes);
 		using var payload = new MemoryStream();
-		using (var encryptor = StreamEncryption.CreateEncryptor(payload, keyBytes, manifest, true))
+		using (var encryptor = StreamEncryption.CreateEncryptor(payload, key.Format, keyBytes, manifest, true))
 		{
 			encryptor.Write(inner);
 		}

@@ -10,13 +10,17 @@ internal static class SnapshotFile
 		Stream destination,
 		BackupManifest manifest,
 		byte[] indexBytes,
-		byte[] snapshotKey,
+		StoreKeys keys,
 		CancellationToken cancellationToken)
 	{
 		var manifestBytes = SnapshotJson.Serialize(manifest);
 
 		using var outer = new ZipArchive(destination, ZipArchiveMode.Create, true);
-		await using var encryptor = await Container.BeginWrite(outer, manifestBytes, snapshotKey, cancellationToken);
+		await using var encryptor = await Container.BeginWrite(outer,
+			manifestBytes,
+			keys.Format,
+			keys.SnapshotKey,
+			cancellationToken);
 		using (var inner = new ZipArchive(encryptor, ZipArchiveMode.Create, true))
 		{
 			var entry = inner.CreateEntry(Container.ContentIndexEntry, CompressionLevel.Optimal);

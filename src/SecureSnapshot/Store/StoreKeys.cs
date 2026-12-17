@@ -7,24 +7,28 @@ internal sealed class StoreKeys : IDisposable
 {
 	private readonly byte[] _contentIdKey;
 
-	private StoreKeys(byte[] contentIdKey, byte[] objectKey, byte[] snapshotKey)
+	private StoreKeys(SnapshotFormat format, byte[] contentIdKey, byte[] objectKey, byte[] snapshotKey)
 	{
+		Format = format;
 		_contentIdKey = contentIdKey;
 		ObjectKey = objectKey;
 		SnapshotKey = snapshotKey;
 	}
 
+	public SnapshotFormat Format { get; }
+
 	public byte[] ObjectKey { get; }
 
 	public byte[] SnapshotKey { get; }
 
-	public static ReadOnlySpan<byte> ObjectAssociatedData => KeyDerivation.ObjectLabel;
+	public byte[] ObjectAssociatedData => Format.ObjectLabel;
 
-	public static StoreKeys Derive(ReadOnlySpan<byte> storeKey)
+	public static StoreKeys Derive(ReadOnlySpan<byte> storeKey, SnapshotFormat format)
 	{
-		return new StoreKeys(KeyDerivation.Derive(storeKey, default, KeyDerivation.ContentIdLabel),
-			KeyDerivation.Derive(storeKey, default, KeyDerivation.ObjectLabel),
-			KeyDerivation.Derive(storeKey, default, KeyDerivation.SnapshotLabel));
+		return new StoreKeys(format,
+			KeyDerivation.Derive(storeKey, default, format.ContentIdLabel),
+			KeyDerivation.Derive(storeKey, default, format.ObjectLabel),
+			KeyDerivation.Derive(storeKey, default, format.SnapshotLabel));
 	}
 
 	// Keyed, so two stores never give the same id to the same content and an id says nothing about the

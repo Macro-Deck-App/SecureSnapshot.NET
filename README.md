@@ -53,11 +53,14 @@ using SecureSnapshot;
 using SecureSnapshot.Storage;
 using SecureSnapshot.Store;
 
+// The application's format, fixed for good: its name goes into every key derivation.
+var format = SnapshotFormat.Create("MyApp", ".snapshot");
+
 // Once: create a key and show its text form to the user. Keep the key in a credential store.
-using var key = RecoveryKey.Generate();
+using var key = RecoveryKey.Generate(format);
 Console.WriteLine(key.Export());
 
-using var store = new SnapshotStore(new LocalStorageProvider(@"D:\Backups"), @"D:\Backups.work");
+using var store = new SnapshotStore(new LocalStorageProvider(@"D:\Backups"), format, @"D:\Backups.work");
 
 // A snapshot: scan, look at what would be written, then commit.
 var request = new SnapshotRequest
@@ -87,7 +90,7 @@ await store.CollectGarbageAsync(key);
 ```
 
 `BackupArchive` writes and opens single-file archives with the same sources and the same `BackupContent` to
-read from. A key the user types back in is read with `RecoveryKey.TryParse`. Failures that come from the data
+read from. A key the user types back in is read with `RecoveryKey.TryParse`, given the same format. Failures that come from the data
 are a `SecureSnapshotException` whose `Error` says what happened: a wrong key, damaged or truncated data, an
 unsupported version, content over a limit, or an unsafe path.
 
@@ -107,9 +110,10 @@ independently audited.
 
 ## Compatibility with Macro Deck
 
-The format, including the key derivation labels, is the one Macro Deck 3 uses, which is why several labels
-still carry its name. Use `SnapshotStoreOptions.SnapshotExtension = ".macroDeckSnapshot"` to work on a Macro
-Deck backup folder. Archives and stores written by Macro Deck are read by the tests, and the library's output
+The format is the one Macro Deck 3 uses. Macro Deck's own labels, key prefix and snapshot extension are
+`SnapshotFormat.MacroDeck`, which reads and writes Macro Deck's backups byte for byte. Other applications
+create their own format, which keeps their backups and keys apart from Macro Deck's
+([docs/format.md](docs/format.md#formats)). Archives and stores written by Macro Deck are read by the tests, and the library's output
 was read back by Macro Deck's own code when the fixtures were made.
 
 ## Security issues

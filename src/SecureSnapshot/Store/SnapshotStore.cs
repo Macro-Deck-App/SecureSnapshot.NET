@@ -31,13 +31,21 @@ public sealed class SnapshotStore : IDisposable
 	private readonly string _workDirectory;
 	private readonly SemaphoreSlim _gate = new(1, 1);
 
+	/// <param name="format">
+	/// The format the store's data is written in. Every key passed to the store must be of the same format.
+	/// </param>
 	/// <param name="workDirectory">
 	/// Receives encrypted objects and snapshot files before they are handed to the storage. It holds no
 	/// plaintext. On the same volume as a <see cref="LocalStorageProvider"/>, files are moved instead of copied.
 	/// </param>
-	public SnapshotStore(IStorageProvider storage, string workDirectory, SnapshotStoreOptions? options = null)
+	public SnapshotStore(
+		IStorageProvider storage,
+		SnapshotFormat format,
+		string workDirectory,
+		SnapshotStoreOptions? options = null)
 	{
 		ArgumentNullException.ThrowIfNull(storage);
+		ArgumentNullException.ThrowIfNull(format);
 		ArgumentException.ThrowIfNullOrEmpty(workDirectory);
 		options ??= SnapshotStoreOptions.Default;
 		if (!StorageIds.IsValidPrefix(options.Prefix) || options.Prefix.Length == 0)
@@ -45,15 +53,13 @@ public sealed class SnapshotStore : IDisposable
 			throw new ArgumentException("The store prefix must be a storage prefix ending in '/'.", nameof(options));
 		}
 
-		if (options.SnapshotExtension is not ['.', _, ..] || options.SnapshotExtension.Contains('/'))
-		{
-			throw new ArgumentException("The snapshot extension must start with '.'.", nameof(options));
-		}
-
 		_storage = storage;
+		Format = format;
 		_workDirectory = Path.GetFullPath(workDirectory);
 		Options = options;
 	}
+
+	public SnapshotFormat Format { get; }
 
 	public SnapshotStoreOptions Options { get; }
 
@@ -100,7 +106,7 @@ public sealed class SnapshotStore : IDisposable
 		CancellationToken cancellationToken = default)
 	{
 		ArgumentNullException.ThrowIfNull(request);
-		ArgumentNullException.ThrowIfNull(key);
+		EnsureFormat(key);
 		EnsureDistinctPaths(request);
 
 		await _gate.WaitAsync(cancellationToken);
@@ -190,7 +196,7 @@ public sealed class SnapshotStore : IDisposable
 		RecoveryKey key,
 		CancellationToken cancellationToken = default)
 	{
-		ArgumentNullException.ThrowIfNull(key);
+		EnsureFormat(key);
 
 		await _gate.WaitAsync(cancellationToken);
 		try
@@ -228,7 +234,7 @@ public sealed class SnapshotStore : IDisposable
 		IProgress<long>? bytesVerified = null,
 		CancellationToken cancellationToken = default)
 	{
-		ArgumentNullException.ThrowIfNull(key);
+		EnsureFormat(key);
 
 		await _gate.WaitAsync(cancellationToken);
 		try
@@ -365,6 +371,11 @@ public sealed class SnapshotStore : IDisposable
 		RecoveryKey? key,
 		CancellationToken cancellationToken = default)
 	{
+		if (key is not null)
+		{
+			EnsureFormat(key);
+		}
+
 		await _gate.WaitAsync(cancellationToken);
 		try
 		{
@@ -457,7 +468,7 @@ public sealed class SnapshotStore : IDisposable
 			+ manifest.CreatedAt.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture)
 			+ "-"
 			+ manifest.BackupId.ToString("N")
-			+ Options.SnapshotExtension;
+			+ Format.SnapshotExtension;
 	}
 
 	// A missing object is damage to the snapshot. A storage that cannot answer is not: its exception
@@ -484,6 +495,16 @@ public sealed class SnapshotStore : IDisposable
 		// Anything else in the store may be the leftover of an interrupted run.
 		return objects.TryGetValue(contentId, out storedLength)
 			&& contents.Recorded.Contains((contentId, storedLength));
+	}
+
+	private void EnsureFormat(RecoveryKey key)
+	{
+		ArgumentNullException.ThrowIfNull(key);
+		if (!key.Format.Equals(Format))
+		{
+			throw new ArgumentException($"The key is of format {key.Format}, the store of format {Format}.",
+				nameof(key));
+		}
 	}
 
 	private async Task<OpenStore> OpenActive(RecoveryKey key, CancellationToken cancellationToken)
@@ -519,7 +540,7 @@ public sealed class SnapshotStore : IDisposable
 					cancellationToken);
 			}
 
-			return new OpenStore(storeId, prefix, key.Id, StoreKeys.Derive(storeKey));
+			return new OpenStore(storeId, prefix, key.Id, StoreKeys.Derive(storeKey, key.Format));
 		}
 		finally
 		{
@@ -573,7 +594,7 @@ public sealed class SnapshotStore : IDisposable
 
 		await foreach (var file in _storage.ListAsync(storePrefix + OpenStore.SnapshotsFolder, cancellationToken))
 		{
-			if (file.Name.EndsWith(Options.SnapshotExtension, StringComparison.OrdinalIgnoreCase))
+			if (file.Name.EndsWith(Format.SnapshotExtension, StringComparison.OrdinalIgnoreCase))
 			{
 				files.Add(file);
 			}
@@ -655,6 +676,7 @@ public sealed class SnapshotStore : IDisposable
 		try
 		{
 			manifest = await Container.DecryptPayload(stream,
+				store.Keys.Format,
 				store.Keys.SnapshotKey,
 				store.RecoveryKeyId,
 				payload,
@@ -733,7 +755,7 @@ public sealed class SnapshotStore : IDisposable
 			|| !storageId.StartsWith(Options.Prefix, StringComparison.Ordinal)
 			|| segments.Length != prefixSegments.Length + 3
 			|| segments[^2] + "/" != OpenStore.SnapshotsFolder
-			|| !segments[^1].EndsWith(Options.SnapshotExtension, StringComparison.OrdinalIgnoreCase)
+			|| !segments[^1].EndsWith(Format.SnapshotExtension, StringComparison.OrdinalIgnoreCase)
 			|| !Guid.TryParseExact(segments[^3], "N", out var storeId))
 		{
 			throw new ArgumentException("The storage id does not name a snapshot of this store.", nameof(storageId));

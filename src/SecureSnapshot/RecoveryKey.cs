@@ -31,7 +31,6 @@ public sealed class RecoveryKey : IDisposable
 	public const int Length = KeyDerivation.KeyBytes;
 
 	private const int ChecksumBytes = 2;
-	private const string Prefix = "MDBK1";
 	private const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 	private const int GroupSize = 5;
 	private const int PayloadBytes = Length + ChecksumBytes;
@@ -40,11 +39,17 @@ public sealed class RecoveryKey : IDisposable
 	private readonly byte[] _key;
 	private bool _disposed;
 
-	private RecoveryKey(byte[] key)
+	private RecoveryKey(SnapshotFormat format, byte[] key)
 	{
 		_key = key;
-		Id = DeriveId(key);
+		Format = format;
+		Id = DeriveId(format, key);
 	}
+
+	/// <summary>
+	/// The format the key derives its labels from. It opens only data written under the same format.
+	/// </summary>
+	public SnapshotFormat Format { get; }
 
 	/// <summary>
 	/// A one-way fingerprint of the key, safe to store in plaintext. Archives and stores record it so a
@@ -65,31 +70,35 @@ public sealed class RecoveryKey : IDisposable
 		}
 	}
 
-	public static RecoveryKey Generate()
+	public static RecoveryKey Generate(SnapshotFormat format)
 	{
-		return new RecoveryKey(RandomNumberGenerator.GetBytes(Length));
+		ArgumentNullException.ThrowIfNull(format);
+
+		return new RecoveryKey(format, RandomNumberGenerator.GetBytes(Length));
 	}
 
 	/// <summary>
 	/// Restores a key the application kept as raw bytes, for example in an operating system credential store.
 	/// </summary>
-	public static RecoveryKey FromBytes(ReadOnlySpan<byte> key)
+	public static RecoveryKey FromBytes(SnapshotFormat format, ReadOnlySpan<byte> key)
 	{
+		ArgumentNullException.ThrowIfNull(format);
+
 		if (key.Length != Length)
 		{
 			throw new ArgumentException($"A recovery key is {Length} bytes.", nameof(key));
 		}
 
-		return new RecoveryKey(key.ToArray());
+		return new RecoveryKey(format, key.ToArray());
 	}
 
 	/// <summary>
 	/// Computes the <see cref="Id"/> of the key <paramref name="text"/> encodes without keeping the key,
 	/// or null when the text is not a valid exported key.
 	/// </summary>
-	public static string? IdOf(string? text)
+	public static string? IdOf(SnapshotFormat format, string? text)
 	{
-		if (!TryParse(text, out var key, out _))
+		if (!TryParse(format, text, out var key, out _))
 		{
 			return null;
 		}
@@ -105,10 +114,13 @@ public sealed class RecoveryKey : IDisposable
 	/// are ignored, O is read as 0 and I and L as 1, so a key typed back by hand parses.
 	/// </summary>
 	public static bool TryParse(
+		SnapshotFormat format,
 		string? text,
 		[NotNullWhen(true)] out RecoveryKey? key,
 		out RecoveryKeyParseError error)
 	{
+		ArgumentNullException.ThrowIfNull(format);
+
 		key = null;
 
 		if (string.IsNullOrWhiteSpace(text))
@@ -129,10 +141,13 @@ public sealed class RecoveryKey : IDisposable
 
 		var payload = normalized[..normalizedLength];
 
+		// The prefix goes through the same normalization as the text, which turns the O of a name into 0.
 		// Length-gated so a key whose own encoding starts with the prefix characters is not cut short.
-		if (payload.Length == Prefix.Length + EncodedCharCount && payload[..Prefix.Length].SequenceEqual(Prefix))
+		Span<char> prefix = stackalloc char[format.KeyTextPrefix.Length];
+		prefix = prefix[..Normalize(format.KeyTextPrefix, prefix)];
+		if (payload.Length == prefix.Length + EncodedCharCount && payload.StartsWith(prefix))
 		{
-			payload = payload[Prefix.Length..];
+			payload = payload[prefix.Length..];
 		}
 
 		if (payload.Length != EncodedCharCount)
@@ -155,7 +170,7 @@ public sealed class RecoveryKey : IDisposable
 			// The checksum only catches transcription errors. It is not a MAC: tampering is caught by the
 			// authentication of whatever the key opens, never by this check.
 			Span<byte> expected = stackalloc byte[ChecksumBytes];
-			DeriveChecksum(decoded.AsSpan(0, Length), expected);
+			DeriveChecksum(format, decoded.AsSpan(0, Length), expected);
 			if (!CryptographicOperations.FixedTimeEquals(expected, decoded.AsSpan(Length)))
 			{
 				error = RecoveryKeyParseError.ChecksumMismatch;
@@ -163,7 +178,7 @@ public sealed class RecoveryKey : IDisposable
 				return false;
 			}
 
-			key = new RecoveryKey(decoded[..Length]);
+			key = new RecoveryKey(format, decoded[..Length]);
 			error = RecoveryKeyParseError.None;
 
 			return true;
@@ -182,14 +197,15 @@ public sealed class RecoveryKey : IDisposable
 	{
 		Span<byte> payload = stackalloc byte[PayloadBytes];
 		Span.CopyTo(payload);
-		DeriveChecksum(_key, payload[Length..]);
+		DeriveChecksum(Format, _key, payload[Length..]);
 
 		Span<char> encoded = stackalloc char[EncodedCharCount];
 		Encode(payload, encoded);
 		CryptographicOperations.ZeroMemory(payload);
 
-		var builder = new StringBuilder(Prefix.Length + EncodedCharCount + EncodedCharCount / GroupSize + 1);
-		builder.Append(Prefix);
+		var prefix = Format.KeyTextPrefix;
+		var builder = new StringBuilder(prefix.Length + EncodedCharCount + EncodedCharCount / GroupSize + 1);
+		builder.Append(prefix);
 
 		for (var i = 0; i < encoded.Length; i += GroupSize)
 		{
@@ -216,17 +232,17 @@ public sealed class RecoveryKey : IDisposable
 		_disposed = true;
 	}
 
-	private static string DeriveId(ReadOnlySpan<byte> key)
+	private static string DeriveId(SnapshotFormat format, ReadOnlySpan<byte> key)
 	{
 		Span<byte> id = stackalloc byte[KeyDerivation.KeyIdBytes];
-		HKDF.DeriveKey(HashAlgorithmName.SHA256, key, id, default, KeyDerivation.KeyIdLabel);
+		HKDF.DeriveKey(HashAlgorithmName.SHA256, key, id, default, format.KeyIdLabel);
 
 		return Convert.ToHexStringLower(id);
 	}
 
-	private static void DeriveChecksum(ReadOnlySpan<byte> key, Span<byte> destination)
+	private static void DeriveChecksum(SnapshotFormat format, ReadOnlySpan<byte> key, Span<byte> destination)
 	{
-		HKDF.DeriveKey(HashAlgorithmName.SHA256, key, destination, default, KeyDerivation.ChecksumLabel);
+		HKDF.DeriveKey(HashAlgorithmName.SHA256, key, destination, default, format.ChecksumLabel);
 	}
 
 	private static int Normalize(ReadOnlySpan<char> text, Span<char> destination)

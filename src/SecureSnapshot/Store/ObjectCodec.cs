@@ -21,8 +21,9 @@ internal static class ObjectCodec
 	{
 		using var hash = keys.CreateContentIdHash();
 		await using var encryptor = StreamEncryption.CreateEncryptor(destination,
+			keys.Format,
 			keys.ObjectKey,
-			StoreKeys.ObjectAssociatedData,
+			keys.ObjectAssociatedData,
 			true);
 		encryptor.WriteByte(compress ? Deflated : Raw);
 
@@ -62,7 +63,10 @@ internal static class ObjectCodec
 		DecryptingStream decryptor;
 		try
 		{
-			decryptor = StreamEncryption.CreateDecryptor(stored, keys.ObjectKey, StoreKeys.ObjectAssociatedData);
+			decryptor = StreamEncryption.CreateDecryptor(stored,
+				keys.Format,
+				keys.ObjectKey,
+				keys.ObjectAssociatedData);
 		}
 		catch (SecureSnapshotException e) when (e.Error == SecureSnapshotError.WrongKey)
 		{

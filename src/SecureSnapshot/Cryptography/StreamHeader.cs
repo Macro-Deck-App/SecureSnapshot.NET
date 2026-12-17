@@ -25,8 +25,6 @@ internal sealed class StreamHeader
 		+ NoncePrefixBytes
 		+ 1;
 
-	public static ReadOnlySpan<byte> Magic => "MDBK"u8;
-
 	public required byte[] Salt { get; init; }
 
 	public required byte[] WrapNonce { get; init; }
@@ -41,10 +39,13 @@ internal sealed class StreamHeader
 
 	public int ChunkSize => 1 << ChunkSizeLog2;
 
-	public static StreamHeader Create()
+	public required byte[] Magic { get; init; }
+
+	public static StreamHeader Create(SnapshotFormat format)
 	{
 		return new StreamHeader
 		{
+			Magic = format.Magic,
 			Salt = RandomNumberGenerator.GetBytes(KeyDerivation.SaltBytes),
 			WrapNonce = RandomNumberGenerator.GetBytes(NonceBytes),
 			WrappedKey = new byte[KeyDerivation.KeyBytes],
@@ -54,9 +55,9 @@ internal sealed class StreamHeader
 		};
 	}
 
-	public static StreamHeader Parse(ReadOnlySpan<byte> bytes)
+	public static StreamHeader Parse(ReadOnlySpan<byte> bytes, SnapshotFormat format)
 	{
-		if (bytes.Length != TotalBytes || !bytes[..MagicBytes].SequenceEqual(Magic))
+		if (bytes.Length != TotalBytes || !bytes[..MagicBytes].SequenceEqual(format.Magic))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The encrypted stream header is not valid.");
 		}
@@ -90,6 +91,7 @@ internal sealed class StreamHeader
 
 		return new StreamHeader
 		{
+			Magic = format.Magic,
 			Salt = salt,
 			WrapNonce = wrapNonce,
 			WrappedKey = wrappedKey,

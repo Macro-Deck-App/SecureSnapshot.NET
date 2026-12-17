@@ -86,7 +86,7 @@ public sealed class SnapshotDraft : IAsyncDisposable
 			var stagedPath = Path.Combine(workDirectory, "snapshot");
 			await using (var staged = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
 			{
-				await SnapshotFile.Write(staged, manifest, indexBytes, _store.Keys.SnapshotKey, cancellationToken);
+				await SnapshotFile.Write(staged, manifest, indexBytes, _store.Keys, cancellationToken);
 				await staged.FlushAsync(cancellationToken);
 				staged.Flush(true);
 			}

@@ -15,7 +15,7 @@ public class BackupArchiveTests
 	[SetUp]
 	public void SetUp()
 	{
-		_key = RecoveryKey.Generate();
+		_key = RecoveryKey.Generate(Formats.App);
 		_work = Path.Combine(Path.GetTempPath(), "securesnapshot-tests", Guid.NewGuid().ToString("N"));
 	}
 
@@ -121,7 +121,7 @@ public class BackupArchiveTests
 	public async Task Another_key_is_refused_as_the_wrong_key_before_anything_is_decrypted()
 	{
 		var archive = await Write(new ArchiveWriteRequest { Manifest = new BackupManifest() });
-		using var other = RecoveryKey.Generate();
+		using var other = RecoveryKey.Generate(Formats.App);
 
 		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
 			=> BackupArchive.VerifyAsync(new MemoryStream(archive), other));

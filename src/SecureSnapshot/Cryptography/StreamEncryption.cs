@@ -14,20 +14,24 @@ public static class StreamEncryption
 	/// <summary>
 	/// Writes the stream header to <paramref name="destination"/> and returns the stream to write plaintext to.
 	/// </summary>
+	/// <param name="format">Supplies the stream magic and the key wrapping label.</param>
 	/// <param name="key">32 uniformly random bytes. The stream's data key is wrapped under a key derived from it.</param>
 	/// <param name="associatedData">
 	/// Authenticated with the data key wrap, so the stream decrypts only together with exactly these bytes.
 	/// </param>
 	public static EncryptingStream CreateEncryptor(
 		Stream destination,
+		SnapshotFormat format,
 		ReadOnlySpan<byte> key,
 		ReadOnlySpan<byte> associatedData,
 		bool leaveOpen = false)
 	{
 		EnsureKeyLength(key);
 
-		var header = StreamHeader.Create();
-		var kek = KeyDerivation.Derive(key, header.Salt, KeyDerivation.StreamKekLabel);
+		ArgumentNullException.ThrowIfNull(format);
+
+		var header = StreamHeader.Create(format);
+		var kek = KeyDerivation.Derive(key, header.Salt, format.StreamKekLabel);
 		var dek = RandomNumberGenerator.GetBytes(KeyDerivation.KeyBytes);
 
 		try
@@ -59,10 +63,12 @@ public static class StreamEncryption
 	/// </exception>
 	public static DecryptingStream CreateDecryptor(
 		Stream source,
+		SnapshotFormat format,
 		ReadOnlySpan<byte> key,
 		ReadOnlySpan<byte> associatedData,
 		bool leaveOpen = false)
 	{
+		ArgumentNullException.ThrowIfNull(format);
 		EnsureKeyLength(key);
 
 		var headerBytes = new byte[StreamHeader.TotalBytes];
@@ -71,8 +77,8 @@ public static class StreamEncryption
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The encrypted stream is too short.");
 		}
 
-		var header = StreamHeader.Parse(headerBytes);
-		var kek = KeyDerivation.Derive(key, header.Salt, KeyDerivation.StreamKekLabel);
+		var header = StreamHeader.Parse(headerBytes, format);
+		var kek = KeyDerivation.Derive(key, header.Salt, format.StreamKekLabel);
 		var dek = new byte[KeyDerivation.KeyBytes];
 
 		try

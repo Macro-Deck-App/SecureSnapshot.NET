@@ -40,9 +40,13 @@ public class MacroDeckFixtureTests
 	{
 		using var vectors = JsonDocument.Parse(File.ReadAllText(Path.Combine(_fixtures, "recovery-key.json")));
 		var root = vectors.RootElement;
-		using var key = RecoveryKey.FromBytes(Convert.FromHexString(root.GetProperty("recoveryKey").GetString()!));
+		using var key = RecoveryKey.FromBytes(SnapshotFormat.MacroDeck,
+			Convert.FromHexString(root.GetProperty("recoveryKey").GetString()!));
 
-		var parsed = RecoveryKey.TryParse(root.GetProperty("export").GetString(), out var imported, out _);
+		var parsed = RecoveryKey.TryParse(SnapshotFormat.MacroDeck,
+			root.GetProperty("export").GetString(),
+			out var imported,
+			out _);
 		using (imported)
 		{
 			var importedBytes = new byte[RecoveryKey.Length];
@@ -61,7 +65,7 @@ public class MacroDeckFixtureTests
 	[Test]
 	public async Task A_Macro_Deck_archive_restores_byte_for_byte_with_its_fields_kept()
 	{
-		using var key = RecoveryKey.FromBytes(_keyBytes);
+		using var key = RecoveryKey.FromBytes(SnapshotFormat.MacroDeck, _keyBytes);
 		await using var archive = File.OpenRead(Path.Combine(_fixtures, "archive.macroDeckBackup"));
 
 		await using var content = await BackupArchive.OpenAsync(archive, key, _work);
@@ -88,7 +92,7 @@ public class MacroDeckFixtureTests
 	public async Task Both_snapshots_of_a_Macro_Deck_store_restore_and_verify()
 	{
 		using var store = OpenStoreCopy();
-		using var key = RecoveryKey.FromBytes(_keyBytes);
+		using var key = RecoveryKey.FromBytes(SnapshotFormat.MacroDeck, _keyBytes);
 
 		var snapshots = (await store.ListSnapshotsAsync()).OrderBy(snapshot => snapshot.StorageId).ToList();
 		var first = await ReadAll(store, snapshots[0], key);
@@ -119,7 +123,7 @@ public class MacroDeckFixtureTests
 	public async Task A_snapshot_added_to_a_Macro_Deck_store_reuses_its_store_and_its_content()
 	{
 		using var store = OpenStoreCopy();
-		using var key = RecoveryKey.FromBytes(_keyBytes);
+		using var key = RecoveryKey.FromBytes(SnapshotFormat.MacroDeck, _keyBytes);
 		var unchanged = new SnapshotRequest
 		{
 			Manifest = new BackupManifest(),
@@ -152,8 +156,8 @@ public class MacroDeckFixtureTests
 		}
 
 		return new SnapshotStore(new LocalStorageProvider(storage),
-			Path.Combine(_work, "work"),
-			new SnapshotStoreOptions { SnapshotExtension = ".macroDeckSnapshot" });
+			SnapshotFormat.MacroDeck,
+			Path.Combine(_work, "work"));
 	}
 
 	private static async Task<Dictionary<string, byte[]>> ReadAll(

@@ -51,7 +51,7 @@ internal sealed record StoreLocation(Guid StoreId, string Prefix, IReadOnlyList<
 
 			try
 			{
-				return new OpenStore(StoreId, Prefix, key.Id, StoreKeys.Derive(storeKey));
+				return new OpenStore(StoreId, Prefix, key.Id, StoreKeys.Derive(storeKey, key.Format));
 			}
 			finally
 			{

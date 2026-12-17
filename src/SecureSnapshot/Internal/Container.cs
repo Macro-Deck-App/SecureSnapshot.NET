@@ -17,6 +17,7 @@ internal static class Container
 	public static async Task<EncryptingStream> BeginWrite(
 		ZipArchive outer,
 		byte[] manifestBytes,
+		SnapshotFormat format,
 		ReadOnlyMemory<byte> key,
 		CancellationToken cancellationToken)
 	{
@@ -30,7 +31,7 @@ internal static class Container
 
 		var payloadStream = outer.CreateEntry(PayloadEntry, CompressionLevel.NoCompression).Open();
 
-		return StreamEncryption.CreateEncryptor(payloadStream, key.Span, manifestBytes);
+		return StreamEncryption.CreateEncryptor(payloadStream, format, key.Span, manifestBytes);
 	}
 
 	public static async Task<BackupManifest?> ReadManifest(Stream container, CancellationToken cancellationToken)
@@ -52,6 +53,7 @@ internal static class Container
 	// which does not unwrap means the container was changed, and is reported as damage.
 	public static async Task<BackupManifest> DecryptPayload(
 		Stream container,
+		SnapshotFormat format,
 		ReadOnlyMemory<byte> key,
 		string keyId,
 		Stream destination,
@@ -87,7 +89,7 @@ internal static class Container
 			DecryptingStream decryptor;
 			try
 			{
-				decryptor = StreamEncryption.CreateDecryptor(payloadStream, key.Span, manifestBytes, true);
+				decryptor = StreamEncryption.CreateDecryptor(payloadStream, format, key.Span, manifestBytes, true);
 			}
 			catch (SecureSnapshotException e) when (e.Error == SecureSnapshotError.WrongKey
 				&& manifest.RecoveryKeyId.Length > 0)

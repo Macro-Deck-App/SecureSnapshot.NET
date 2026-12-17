@@ -99,7 +99,9 @@ that a backup is well-formed and authentic for its key, not that its content is 
   counter would wrap.
 - Each wrap uses a key derived with its own random 128-bit salt and a random 96-bit nonce.
 - Keys are separated by HKDF labels: stream key encryption, key id, checksum, store key wrap, content ids,
-  objects and snapshots each have their own.
+  objects and snapshots each have their own. The labels of a format all derive from its name, so they stay
+  distinct whatever name an application picks. The name is not a secret: it separates formats, the recovery
+  key protects the data.
 - The recovery key is 256 bits of CSPRNG output, so it cannot be guessed. The 16-bit checksum in its text
   form only catches typing errors and is not a security mechanism.
 - There is no public-key cryptography, so the library does not depend on assumptions that a quantum computer

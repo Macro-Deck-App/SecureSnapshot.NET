@@ -20,8 +20,8 @@ public class SnapshotStoreTests
 	{
 		_root = Path.Combine(Path.GetTempPath(), "securesnapshot-tests", Guid.NewGuid().ToString("N"));
 		_storage = new FaultyStorage(new LocalStorageProvider(Path.Combine(_root, "storage")));
-		_store = new SnapshotStore(_storage, Path.Combine(_root, "work"));
-		_key = RecoveryKey.Generate();
+		_store = new SnapshotStore(_storage, Formats.App, Path.Combine(_root, "work"));
+		_key = RecoveryKey.Generate(Formats.App);
 		_files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
 	}
 
@@ -240,7 +240,7 @@ public class SnapshotStoreTests
 	{
 		var original = Seed("a.bin", 10_000);
 		var old = await Snapshot();
-		using var newKey = RecoveryKey.Generate();
+		using var newKey = RecoveryKey.Generate(Formats.App);
 		await using (var draft = await _store.PrepareSnapshotAsync(Request(), newKey))
 		{
 			await draft.CommitAsync();
@@ -263,7 +263,7 @@ public class SnapshotStoreTests
 	{
 		Seed("a.bin", 10_000);
 		var old = await Snapshot();
-		using var newKey = RecoveryKey.Generate();
+		using var newKey = RecoveryKey.Generate(Formats.App);
 		await using (var draft = await _store.PrepareSnapshotAsync(Request(), newKey))
 		{
 			await draft.CommitAsync();
@@ -377,7 +377,7 @@ public class SnapshotStoreTests
 	{
 		Seed("a.bin", 1_000);
 		var snapshot = await Snapshot();
-		using var otherKey = RecoveryKey.Generate();
+		using var otherKey = RecoveryKey.Generate(Formats.App);
 		await using (var draft = await _store.PrepareSnapshotAsync(Request(), otherKey))
 		{
 			await draft.CommitAsync();
@@ -433,6 +433,7 @@ public class SnapshotStoreTests
 	public void More_entries_than_a_snapshot_may_hold_are_refused_before_anything_is_stored()
 	{
 		using var store = new SnapshotStore(_storage,
+			Formats.App,
 			Path.Combine(_root, "work"),
 			new SnapshotStoreOptions { Limits = SnapshotLimits.Default with { MaxContentIndexBytes = 2_000 } });
 		for (var i = 0; i < 40; i++)
@@ -453,6 +454,7 @@ public class SnapshotStoreTests
 	public void An_entry_larger_than_an_entry_may_be_is_refused()
 	{
 		using var store = new SnapshotStore(_storage,
+			Formats.App,
 			Path.Combine(_root, "work"),
 			new SnapshotStoreOptions { Limits = SnapshotLimits.Default with { MaxEntryBytes = 1_000 } });
 		Seed("a.bin", 1_001);
@@ -582,13 +584,13 @@ public class SnapshotStoreTests
 		var document = SnapshotJson.TryDeserialize<StoreDocument>(
 			await File.ReadAllBytesAsync(Path.Combine(storeFolder, "store.json")))!;
 		var storeKey = document.TryOpen(_key)!;
-		using var keys = StoreKeys.Derive(storeKey);
+		using var keys = StoreKeys.Derive(storeKey, _key.Format);
 
 		await using var destination = File.Create(StoragePath(snapshot.StorageId));
 		await SnapshotFile.Write(destination,
 			snapshot.Manifest!,
 			SnapshotJson.Serialize(index),
-			keys.SnapshotKey,
+			keys,
 			CancellationToken.None);
 	}
 

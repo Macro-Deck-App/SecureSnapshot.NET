@@ -40,7 +40,8 @@ public static class BackupArchive
 		var total = new Total(limits.MaxArchiveBytes);
 
 		using var outer = new ZipArchive(destination, ZipArchiveMode.Create, true);
-		await using (var encryptor = await Container.BeginWrite(outer, manifestBytes, key.Memory, cancellationToken))
+		await using (var encryptor
+			= await Container.BeginWrite(outer, manifestBytes, key.Format, key.Memory, cancellationToken))
 		{
 			using (var inner = new ZipArchive(encryptor, ZipArchiveMode.Create, true))
 			{
@@ -127,6 +128,7 @@ public static class BackupArchive
 		CancellationToken cancellationToken = default)
 	{
 		await Container.DecryptPayload(archive,
+			key.Format,
 			key.Memory,
 			key.Id,
 			Stream.Null,
@@ -164,6 +166,7 @@ public static class BackupArchive
 		try
 		{
 			var manifest = await Container.DecryptPayload(archive,
+				key.Format,
 				key.Memory,
 				key.Id,
 				payloadFile,

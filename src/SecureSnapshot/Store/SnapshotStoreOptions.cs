@@ -9,11 +9,5 @@ public sealed record SnapshotStoreOptions
 	/// </summary>
 	public string Prefix { get; init; } = "store/";
 
-	/// <summary>
-	/// The file extension of snapshot files, which is how they are told apart from anything else in a store's
-	/// snapshots folder. Macro Deck uses <c>.macroDeckSnapshot</c>.
-	/// </summary>
-	public string SnapshotExtension { get; init; } = ".snapshot";
-
 	public SnapshotLimits Limits { get; init; } = SnapshotLimits.Default;
 }

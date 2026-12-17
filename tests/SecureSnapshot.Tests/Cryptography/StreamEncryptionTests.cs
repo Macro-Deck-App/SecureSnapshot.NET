@@ -186,7 +186,8 @@ public class StreamEncryptionTests
 
 		Assert.Multiple(() =>
 		{
-			Assert.Throws<ArgumentException>(() => StreamEncryption.CreateEncryptor(destination, new byte[16], []));
+			Assert.Throws<ArgumentException>(()
+				=> StreamEncryption.CreateEncryptor(destination, SnapshotFormat.MacroDeck, new byte[16], []));
 			Assert.That(destination.Length, Is.Zero);
 		});
 	}
@@ -212,7 +213,8 @@ public class StreamEncryptionTests
 	private static byte[] Encrypt(byte[] key, byte[] plaintext)
 	{
 		using var destination = new MemoryStream();
-		using (var encryptor = StreamEncryption.CreateEncryptor(destination, key, _associatedData, true))
+		using (var encryptor
+			= StreamEncryption.CreateEncryptor(destination, SnapshotFormat.MacroDeck, key, _associatedData, true))
 		{
 			encryptor.Write(plaintext);
 		}
@@ -223,7 +225,11 @@ public class StreamEncryptionTests
 	private static byte[] Decrypt(byte[] stream, byte[] key, byte[]? associatedData = null)
 	{
 		using var source = new MemoryStream(stream);
-		using var decryptor = StreamEncryption.CreateDecryptor(source, key, associatedData ?? _associatedData);
+		using var decryptor
+			= StreamEncryption.CreateDecryptor(source,
+				SnapshotFormat.MacroDeck,
+				key,
+				associatedData ?? _associatedData);
 		using var restored = new MemoryStream();
 		decryptor.CopyTo(restored);
 

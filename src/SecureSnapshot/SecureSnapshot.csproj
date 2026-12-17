@@ -21,7 +21,7 @@
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
         <IsAotCompatible>true</IsAotCompatible>
         <!-- Public members are documented where their contract is not obvious from the signature. -->
-        <NoWarn>$(NoWarn);CS1591</NoWarn>
+        <NoWarn>$(NoWarn);CS1573;CS1591</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>

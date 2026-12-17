@@ -1,0 +1,18 @@
+<Project>
+
+    <PropertyGroup>
+        <!-- The oldest supported .NET major first: a consumer on it gets the same build the newer one tests. -->
+        <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>true</ImplicitUsings>
+        <AnalysisLevel>latest-recommended</AnalysisLevel>
+        <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    </PropertyGroup>
+
+    <!-- CI overrides this local base version explicitly. -->
+    <PropertyGroup Condition="'$(Version)' == ''">
+        <Version>0.1.0-alpha.1</Version>
+    </PropertyGroup>
+
+</Project>

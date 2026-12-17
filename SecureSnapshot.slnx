@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SecureSnapshot/SecureSnapshot.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SecureSnapshot.Tests/SecureSnapshot.Tests.csproj" />
+  </Folder>
+</Solution>

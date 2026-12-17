@@ -7,7 +7,7 @@ backups. It was extracted from the backup infrastructure of Macro Deck and must 
 
 Branch before working. Prefix `feature/`, `fix/`, `refactor/`, `chore/`, `docs/`, `ci/` plus a short
 kebab-case description and the issue number when one exists. Commit subjects are short imperative
-sentences without a body, a trailing period or backticks.
+sentences of at most 50 characters, without a body, a trailing period or backticks.
 
 ## Compatibility commitments
 
@@ -123,4 +123,5 @@ dotnet test SecureSnapshot.slnx -c Release
 ```
 
 Formatting is checked by the CI job in [.github/workflows/ci.yml](.github/workflows/ci.yml), which runs
-ReSharper's `jb cleanupcode` with `SecureSnapshot.slnx.DotSettings` and fails on any diff.
+ReSharper's `jb cleanupcode` with the "Reformat & Apply Syntax Style" profile and
+`SecureSnapshot.slnx.DotSettings` and fails on any diff.

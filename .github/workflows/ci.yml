@@ -71,7 +71,7 @@ jobs:
           dotnet restore SecureSnapshot.Format.sln
           for _ in 1 2; do
             jb cleanupcode SecureSnapshot.Format.sln \
-              --profile="Built-in: Reformat Code" \
+              --profile="Built-in: Reformat & Apply Syntax Style" \
               --settings=SecureSnapshot.slnx.DotSettings \
               --no-buildin-settings \
               --no-build \

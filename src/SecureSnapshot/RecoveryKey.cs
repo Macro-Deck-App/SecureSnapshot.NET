@@ -53,7 +53,9 @@ public sealed class RecoveryKey : IDisposable
 	/// </summary>
 	public string Id { get; }
 
-	internal ReadOnlySpan<byte> Span
+	internal ReadOnlySpan<byte> Span => Memory.Span;
+
+	internal ReadOnlyMemory<byte> Memory
 	{
 		get
 		{

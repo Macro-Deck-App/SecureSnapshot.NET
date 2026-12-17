@@ -56,6 +56,7 @@ public static class BackupArchive
 							total,
 							cancellationToken)
 						?? throw new IOException("The database source could not be opened.");
+					index.Database.Path = ContentIndex.DatabasePath;
 					request.EntriesProcessed?.Report(1);
 				}
 
@@ -298,11 +299,12 @@ public static class BackupArchive
 
 		public override Task<Stream> OpenEntryAsync(ContentEntry entry, CancellationToken cancellationToken = default)
 		{
-			var name = ReferenceEquals(entry, Index.Database)
-				? ContentIndex.DatabasePath
-				: Index.Entries.Contains(entry)
-					? FilesPrefix + entry.Path
-					: throw new ArgumentException("The entry is not part of this backup.", nameof(entry));
+			if (!Contains(entry))
+			{
+				throw new ArgumentException("The entry is not part of this backup.", nameof(entry));
+			}
+
+			var name = ReferenceEquals(entry, Index.Database) ? ContentIndex.DatabasePath : FilesPrefix + entry.Path;
 
 			var zipEntry = _payload.GetEntry(name)
 				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt,

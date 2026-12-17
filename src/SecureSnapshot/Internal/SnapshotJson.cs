@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SecureSnapshot.Store;
 
 namespace SecureSnapshot.Internal;
 
@@ -11,6 +12,7 @@ namespace SecureSnapshot.Internal;
 	UseStringEnumConverter = true)]
 [JsonSerializable(typeof(BackupManifest))]
 [JsonSerializable(typeof(ContentIndex))]
+[JsonSerializable(typeof(StoreDocument))]
 internal sealed partial class SnapshotJson : JsonSerializerContext
 {
 	public static T? TryDeserialize<T>(ReadOnlySpan<byte> json)

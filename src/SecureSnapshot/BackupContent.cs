@@ -11,10 +11,13 @@ namespace SecureSnapshot;
 /// </remarks>
 public abstract class BackupContent : IAsyncDisposable
 {
+	private readonly HashSet<ContentEntry> _entries;
+
 	private protected BackupContent(BackupManifest manifest, ContentIndex index)
 	{
 		Manifest = manifest;
 		Index = index;
+		_entries = new HashSet<ContentEntry>(SnapshotEntries(index), ReferenceEqualityComparer.Instance);
 	}
 
 	public BackupManifest Manifest { get; }
@@ -58,6 +61,16 @@ public abstract class BackupContent : IAsyncDisposable
 
 	public abstract ValueTask DisposeAsync();
 
+	private protected bool Contains(ContentEntry entry)
+	{
+		return _entries.Contains(entry);
+	}
+
+	private static IEnumerable<ContentEntry> SnapshotEntries(ContentIndex index)
+	{
+		return index.Database is null ? index.Entries : index.Entries.Append(index.Database);
+	}
+
 	// Applied to every index before it is handed out: the index is input written by whoever held the key.
 	private protected static void Validate(ContentIndex index, SnapshotLimits limits, long? maxTotalBytes)
 	{
@@ -69,7 +82,7 @@ public abstract class BackupContent : IAsyncDisposable
 		var seen = new HashSet<string>(StringComparer.Ordinal);
 		var total = 0L;
 
-		foreach (var entry in index.Database is null ? index.Entries : [.. index.Entries, index.Database])
+		foreach (var entry in SnapshotEntries(index))
 		{
 			if (!SafePaths.IsSafeEntryPath(entry.Path) || !seen.Add(entry.Path))
 			{

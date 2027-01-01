@@ -1,0 +1,105 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    ":semanticCommitsDisabled",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "timezone": "Europe/Berlin",
+  "schedule": [
+    "* 0-6 * * 1"
+  ],
+  "minimumReleaseAge": "14 days",
+  "prHourlyLimit": 0,
+  "platformAutomerge": false,
+  "branchPrefix": "chore/renovate-",
+  "labels": [
+    "dependencies"
+  ],
+  "rebaseWhen": "conflicted",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null,
+    "schedule": [],
+    "labels": [
+      "dependencies",
+      "security"
+    ],
+    "automerge": false
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The exact .NET SDK the workflows install. It has to equal global.json, so it moves with the bump of that file.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "DOTNET_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "dotnet-version",
+      "depNameTemplate": "dotnet-sdk"
+    },
+    {
+      "customType": "regex",
+      "description": "The ReSharper command-line tools of the format check.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.yml$/"
+      ],
+      "matchStrings": [
+        "RESHARPER_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "datasourceTemplate": "nuget",
+      "depNameTemplate": "JetBrains.ReSharper.GlobalTools"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Test packages never ship, and the suite that uses them is the check. Majors are merged by hand.",
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "NUnit",
+        "NUnit.**",
+        "NUnit3TestAdapter",
+        "Microsoft.NET.Test.Sdk",
+        "coverlet.collector"
+      ],
+      "groupName": "test packages"
+    },
+    {
+      "matchManagers": [
+        "nuget"
+      ],
+      "matchPackageNames": [
+        "NUnit",
+        "NUnit.**",
+        "NUnit3TestAdapter",
+        "Microsoft.NET.Test.Sdk",
+        "coverlet.collector"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "global.json and the workflows move together. Merged by hand, because this SDK builds the published package.",
+      "matchPackageNames": [
+        "dotnet-sdk"
+      ],
+      "groupName": "dotnet sdk",
+      "automerge": false
+    },
+    {
+      "description": "Merged by hand: the release workflow does not run on pull requests, and its actions run next to the publishing credential.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github actions",
+      "automerge": false
+    }
+  ]
+}

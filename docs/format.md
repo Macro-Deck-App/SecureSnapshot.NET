@@ -237,6 +237,13 @@ Only what is proven unusable or unreferenced is deleted:
 - an object that no snapshot of the store refers to, but only when every snapshot of that store was
   decrypted. While one cannot be decrypted, what it refers to is unknown and nothing is deleted.
 
+In a container with no more ZIP entries than allowed, a manifest that is a JSON object or larger than its limit counts
+as one, even if this version cannot read it: a newer version may have written it, so its snapshot stays. It is
+reported as unsupported when its `formatVersion` or the `version` of its `encryption` is another number than 1. A file
+in `snapshots/` with another extension belongs to another format when it has a manifest or is named like a snapshot,
+and its store stays as it is. So does an object whose `contentId` is in a property of an index that the format does
+not name, as a separate entry would be.
+
 ### Verification
 
 Verifying a snapshot reads every object it refers to and authenticates it. A snapshot whose index would be refused

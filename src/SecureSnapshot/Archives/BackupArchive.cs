@@ -49,7 +49,8 @@ public static class BackupArchive
 
 	/// <summary>
 	/// Reads the manifest without any key, so a foreign archive can be described before its key is asked
-	/// for. Returns null for a file that is not an archive. The result is unauthenticated.
+	/// for. Returns null for a file that is not an archive, and for one whose manifest this version cannot read:
+	/// opening that says why. The result is unauthenticated.
 	/// </summary>
 	/// <remarks>
 	/// A stream that cannot seek is copied to a temporary file first, here and in the methods below.
@@ -58,11 +59,9 @@ public static class BackupArchive
 		Stream archive,
 		CancellationToken cancellationToken = default)
 	{
-		var (manifest, _) = await Container.ReadManifest(archive,
-			SnapshotLimits.Default.MaxArchiveBytes,
-			cancellationToken);
+		var reading = await Container.ReadManifest(archive, SnapshotLimits.Default.MaxArchiveBytes, cancellationToken);
 
-		return manifest;
+		return reading.Manifest;
 	}
 
 	/// <summary>
@@ -357,7 +356,18 @@ public static class BackupArchive
 					$"The backup records no checksum for '{entry.Path}'.");
 			}
 
-			return Task.FromResult<Stream>(new VerifyingReadStream(zipEntry.Open(),
+			var message = $"'{entry.Path}' is damaged in the backup.";
+			Stream content;
+			try
+			{
+				content = new CorruptOnInvalidData(zipEntry.Open(), message);
+			}
+			catch (Exception e) when (Container.IsMalformedZip(e))
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.Corrupt, message, e);
+			}
+
+			return Task.FromResult<Stream>(new VerifyingReadStream(content,
 				IncrementalHash.CreateHash(HashAlgorithmName.SHA256),
 				entry.Sha256,
 				entry.Size));

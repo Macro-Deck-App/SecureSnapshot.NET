@@ -5,7 +5,7 @@ as it is. The library has not been independently audited or formally verified.
 
 ## What is protected
 
-- The content of backed-up files and the database.
+- The content of backed-up files.
 - The paths, sizes and hashes of the files, which are in the encrypted index.
 - The integrity of a backup: any change to a payload, a snapshot index, an object or a manifest is detected
   when the backup is opened or verified.
@@ -66,7 +66,6 @@ Encryption hides content and paths, not the shape of the data:
 - the number of stores, and that all backups in one store, and all archives with the same `recoveryKeyId`,
   belong to the same key,
 - the plaintext manifest: backup id, creation time, key id, and every field the application adds to it.
-  Macro Deck writes its version, platform, installation id, trigger, note and the backed-up components there.
   An application must not put anything into the manifest it would not show the storage.
 
 Content ids are keyed with a per-store key, so equal content in two stores has different ids, and an id
@@ -104,9 +103,23 @@ that a backup is well-formed and authentic for its key, not that its content is 
   key protects the data.
 - The recovery key is 256 bits of CSPRNG output, so it cannot be guessed. The 16-bit checksum in its text
   form only catches typing errors and is not a security mechanism.
-- There is no public-key cryptography, so the library does not depend on assumptions that a quantum computer
-  is known to break. This is not a claim of quantum safety: AES-256 and SHA-256 are believed to keep a large
-  security margin against known quantum attacks, and that is all.
+
+### Quantum computers
+
+The library uses only symmetric cryptography with 256-bit keys: AES-256-GCM, HKDF-SHA256 and HMAC-SHA256. It has no
+key exchange, no signature and no other public-key operation. That matters because Shor's algorithm breaks RSA and
+elliptic curves, and data recorded today could be decrypted with it later. Here nothing recorded depends on them.
+
+What remains is Grover's search, which takes about 2^128 steps against a 256-bit key. AES-256 is the reference for
+category 5, the strongest level NIST defines for post-quantum security. There is no ML-KEM or ML-DSA in the library
+because there is no key exchange or signature to replace.
+
+This covers the backups themselves. How the recovery key gets from one device to another, and the connection to a
+remote storage, are up to the application and the storage provider. A key sent over a connection that a quantum
+computer can break is not protected by any of this.
+
+A test fails when the library starts to use any other type of the .NET cryptography APIs, so an addition cannot
+change this section unnoticed.
 
 ## Key rotation
 
@@ -134,9 +147,9 @@ and deleting the old key makes the old snapshots unreadable for good.
   them, and an exported key is a .NET string that cannot be zeroed at all.
 - Opening an archive decrypts its payload into a temporary file in the work directory the caller names. It
   holds plaintext until the content is disposed and is deleted on close, but not if the process dies.
-- Extracted files and the database are plaintext on disk, with the permissions of the process.
-- Where the recovery key is kept is the application's decision. Macro Deck keeps it in the operating system's
-  credential store. The library does neither.
+- Extracted files are plaintext on disk, with the permissions of the process.
+- Where the recovery key is kept is the application's decision, for example the operating system's credential
+  store. The library does not store it.
 
 ## Limitations
 
@@ -147,5 +160,4 @@ and deleting the old key makes the old snapshots unreadable for good.
   a staging directory and use it only when extraction succeeded.
 - **No rollback or freshness protection,** see above.
 - **Metadata,** see above.
-- **No audit.** The construction comes from Macro Deck. Neither it nor this library has had an independent
-  security review.
+- **No audit.** Neither the construction nor the library has had an independent security review.

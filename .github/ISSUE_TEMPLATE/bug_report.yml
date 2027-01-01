@@ -1,0 +1,56 @@
+name: Bug report
+description: Report something that is not working in SecureSnapshot.NET
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Never attach a recovery key or a backup with real data.
+
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Before you start
+      options:
+        - label: This is not a security vulnerability. Those are [reported privately](https://github.com/Macro-Deck-App/SecureSnapshot.NET/security/advisories/new).
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Tell us what went wrong and what you expected instead. Include the exception and its stack trace if there is one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: A small code sample is best. Leave this empty if you are not sure.
+
+  - type: input
+    id: version
+    attributes:
+      label: SecureSnapshot.NET version
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: .NET version and operating system
+      placeholder: .NET 11, Windows 11
+
+  - type: input
+    id: storage
+    attributes:
+      label: Storage provider
+      placeholder: LocalStorageProvider or your own
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?

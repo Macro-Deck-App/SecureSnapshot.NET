@@ -95,6 +95,9 @@ public sealed class SnapshotStore : IDisposable
 	/// Reads every source once to find what the store does not hold yet, without writing anything. The
 	/// returned draft holds this store's lock until it is committed or disposed.
 	/// </summary>
+	/// <exception cref="ArgumentException">
+	/// Two sources have the same path, or the path of one is a folder of another.
+	/// </exception>
 	/// <exception cref="SecureSnapshotException">
 	/// <see cref="SecureSnapshotError.TooLarge"/> when an entry or the index exceeds the limits.
 	/// </exception>
@@ -108,6 +111,10 @@ public sealed class SnapshotStore : IDisposable
 		ArgumentNullException.ThrowIfNull(request);
 		EnsureFormat(key);
 		SnapshotSource.EnsureDistinctPaths(request.Files, nameof(request));
+		if (request.Files.Count > Options.Limits.MaxEntries)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The snapshot holds too many entries.");
+		}
 
 		await _gate.WaitAsync(cancellationToken);
 		OpenStore? store = null;
@@ -693,7 +700,7 @@ public sealed class SnapshotStore : IDisposable
 				Options.Limits.MaxContentIndexBytes,
 				cancellationToken);
 		}
-		catch (InvalidDataException e)
+		catch (Exception e) when (Container.IsMalformedZip(e))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot is damaged.", e);
 		}

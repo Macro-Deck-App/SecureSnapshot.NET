@@ -14,7 +14,8 @@ public sealed class SnapshotRequest
 	public IReadOnlyList<SnapshotSource> Files { get; init; } = [];
 
 	/// <summary>
-	/// Called with the finished index before it is encrypted, to add the application's own fields.
+	/// Called with the finished index before it is encrypted, to add the application's own fields. The paths,
+	/// sizes and checksums in it describe what was written, so the backup fails when they are changed.
 	/// </summary>
 	public Action<ContentIndex>? CompleteIndex { get; init; }
 }

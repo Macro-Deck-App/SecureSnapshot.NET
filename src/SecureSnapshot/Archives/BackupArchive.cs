@@ -19,6 +19,16 @@ public static class BackupArchive
 	/// <paramref name="destination"/> holds a valid archive only once this returns. Write to a temporary
 	/// file and move it into place, so an interrupted export never leaves a file that looks complete.
 	/// </remarks>
+	/// <exception cref="ArgumentException">
+	/// Two sources have the same path, or the path of one is a folder of another.
+	/// </exception>
+	/// <exception cref="InvalidOperationException">
+	/// The application's fields in the manifest or the index keep it from reading back as it was written, or
+	/// <see cref="ArchiveWriteRequest.CompleteIndex"/> changed more than those fields.
+	/// </exception>
+	/// <exception cref="SecureSnapshotException">
+	/// <see cref="SecureSnapshotError.TooLarge"/> when the backup exceeds the limits.
+	/// </exception>
 	public static async Task<ContentIndex> WriteAsync(
 		Stream destination,
 		ArchiveWriteRequest request,
@@ -35,7 +45,7 @@ public static class BackupArchive
 
 		request.Manifest.RecoveryKeyId = key.Id;
 		request.Manifest.Encryption = new ManifestEncryption();
-		var manifestBytes = SnapshotJson.Serialize(request.Manifest);
+		var manifestBytes = Container.SerializeManifest(request.Manifest);
 		var index = new ContentIndex { Skipped = [.. request.Skipped] };
 		var total = new Total(limits.MaxArchiveBytes);
 
@@ -43,48 +53,62 @@ public static class BackupArchive
 		await using (var encryptor
 			= await Container.BeginWrite(outer, manifestBytes, key.Format, key.Memory, cancellationToken))
 		{
-			using (var inner = new ZipArchive(encryptor, ZipArchiveMode.Create, true))
+			try
 			{
-				await WriteEntry(inner, Container.ManifestEntry, manifestBytes, cancellationToken);
-
-				foreach (var file in request.Files)
+				using (var inner = new ZipArchive(encryptor, ZipArchiveMode.Create, true))
 				{
-					cancellationToken.ThrowIfCancellationRequested();
+					await WriteEntry(inner, Container.ManifestEntry, manifestBytes, cancellationToken);
 
-					var entry = await WriteSource(inner,
-						Container.EntryName(file.Path, key.Format),
-						file,
-						EntryCompression.ShouldCompress(file.Path)
-							? CompressionLevel.Fastest
-							: CompressionLevel.NoCompression,
-						request,
-						total,
-						cancellationToken);
-					request.EntriesProcessed?.Report(1);
-
-					if (entry is null)
+					foreach (var file in request.Files)
 					{
-						index.Skipped.Add(new SkippedEntry { Path = file.Path, Reason = "unreadable" });
-						continue;
+						cancellationToken.ThrowIfCancellationRequested();
+
+						var entry = await WriteSource(inner,
+							Container.EntryName(file.Path, key.Format),
+							file,
+							EntryCompression.ShouldCompress(file.Path)
+								? CompressionLevel.Fastest
+								: CompressionLevel.NoCompression,
+							request,
+							total,
+							cancellationToken);
+						request.EntriesProcessed?.Report(1);
+
+						if (entry is null)
+						{
+							index.Skipped.Add(new SkippedEntry { Path = file.Path, Reason = "unreadable" });
+							continue;
+						}
+
+						index.Entries.Add(entry);
 					}
 
-					index.Entries.Add(entry);
+					var writtenIndex = new WrittenIndex(index);
+					request.CompleteIndex?.Invoke(index);
+
+					// Written last so it can describe every entry before it. Readers look it up by name.
+					var indexBytes = Container.SerializeIndex(index,
+						writtenIndex,
+						key.Format,
+						limits,
+						limits.MaxArchiveBytes);
+					await WriteEntry(inner, Container.ContentIndexEntry, indexBytes, cancellationToken);
 				}
 
-				request.CompleteIndex?.Invoke(index);
-
-				// Written last so it can describe every entry before it. Readers look it up by name.
-				var indexBytes = Container.SerializeIndex(index, key.Format);
-				if (indexBytes.LongLength > limits.MaxContentIndexBytes)
+				// Checked before the final segment, which would turn the refused file into a valid archive.
+				if (encryptor.FinishedLength > limits.MaxArchiveBytes)
 				{
 					throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
-						"The backup holds too many entries.");
+						"The backup is too large for one archive.");
 				}
 
-				await WriteEntry(inner, Container.ContentIndexEntry, indexBytes, cancellationToken);
+				encryptor.Finish();
 			}
-
-			encryptor.Finish();
+			catch
+			{
+				encryptor.Abort();
+				throw;
+			}
 		}
 
 		return index;
@@ -183,7 +207,7 @@ public static class BackupArchive
 				throw;
 			}
 		}
-		catch (InvalidDataException e)
+		catch (Exception e) when (Container.IsMalformedZip(e))
 		{
 			await payloadFile.DisposeAsync();
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, $"The backup is corrupt: {e.Message}", e);
@@ -306,7 +330,7 @@ public static class BackupArchive
 			var zipEntry = _payload.GetEntry(Container.EntryName(entry.Path, _format))
 				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 					$"'{entry.Path}' is missing from the backup.");
-			if (entry.Sha256.Length == 0)
+			if (string.IsNullOrEmpty(entry.Sha256))
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 					$"The backup records no checksum for '{entry.Path}'.");

@@ -256,6 +256,11 @@ defaults:
 | Manifest | 256 KiB |
 | Store document | 64 KiB |
 
+A writer with the same limits refuses what a reader would refuse. It also refuses a path that is a file and a
+folder of another entry at once, and a manifest or index that would read back with other values than it was
+written with, for example because an application's own property has the name of one above. An archive that was
+not finished has no final segment in its payload and fails authentication.
+
 ## Versions
 
 A new version of any part of the format is added beside the existing one. A reader never falls back to a

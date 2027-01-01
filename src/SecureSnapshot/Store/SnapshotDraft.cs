@@ -56,8 +56,13 @@ public sealed class SnapshotDraft : IAsyncDisposable
 	/// </summary>
 	/// <remarks>
 	/// A source that changed since it was scanned is stored as it reads now. One that can no longer be opened
-	/// is recorded as skipped.
+	/// is recorded as skipped, unless it is required.
 	/// </remarks>
+	/// <exception cref="InvalidOperationException">
+	/// The manifest was already used for another snapshot, the application's fields in the manifest or the index
+	/// keep it from reading back as it was written, or <see cref="SnapshotRequest.CompleteIndex"/> changed more
+	/// than those fields.
+	/// </exception>
 	public async Task<StoredSnapshot> CommitAsync(
 		IProgress<long>? bytesWritten = null,
 		CancellationToken cancellationToken = default)
@@ -65,19 +70,18 @@ public sealed class SnapshotDraft : IAsyncDisposable
 		ObjectDisposedException.ThrowIf(_finished, this);
 		_finished = true;
 
-		var workDirectory = _owner.CreateWorkDirectory();
+		string? workDirectory = null;
 		try
 		{
+			workDirectory = _owner.CreateWorkDirectory();
 			var written = await WriteNewContent(workDirectory, bytesWritten, cancellationToken);
 			await ValidateNewContent(written, cancellationToken);
 
 			var index = BuildIndex();
+			var writtenIndex = new WrittenIndex(index);
 			_request.CompleteIndex?.Invoke(index);
-			var indexBytes = Container.SerializeIndex(index, _owner.Format);
-			if (indexBytes.LongLength > _owner.Options.Limits.MaxContentIndexBytes)
-			{
-				throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The snapshot index is too large.");
-			}
+			var indexBytes
+				= Container.SerializeIndex(index, writtenIndex, _owner.Format, _owner.Options.Limits, null);
 
 			var manifest = _request.Manifest;
 			manifest.RecoveryKeyId = _store.RecoveryKeyId;
@@ -92,13 +96,23 @@ public sealed class SnapshotDraft : IAsyncDisposable
 			}
 
 			var storageId = _owner.SnapshotId(_store, manifest);
+			if (_contents.Contains(storageId))
+			{
+				throw new InvalidOperationException(
+					"A snapshot with this backup id and creation time exists. Use a new manifest for every snapshot.");
+			}
+
 			var stored = await WriteStaged(storageId, stagedPath, cancellationToken);
 
 			return new StoredSnapshot(storageId, _store.StoreId, stored.Length, manifest);
 		}
 		finally
 		{
-			TryDeleteDirectory(workDirectory);
+			if (workDirectory is not null)
+			{
+				TryDeleteDirectory(workDirectory);
+			}
+
 			Finish();
 		}
 	}

@@ -45,7 +45,7 @@ internal static class Container
 
 			return bytes is null ? null : SnapshotJson.TryDeserialize<BackupManifest>(bytes);
 		}
-		catch (InvalidDataException)
+		catch (Exception e) when (IsMalformedZip(e))
 		{
 			return null;
 		}
@@ -73,8 +73,8 @@ internal static class Container
 				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup manifest is not valid.");
 			EnsureSupported(manifest);
 
-			if (manifest.RecoveryKeyId.Length > 0
-				&& !string.Equals(manifest.RecoveryKeyId, keyId, StringComparison.Ordinal))
+			var namesKey = !string.IsNullOrEmpty(manifest.RecoveryKeyId);
+			if (namesKey && !string.Equals(manifest.RecoveryKeyId, keyId, StringComparison.Ordinal))
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.WrongKey,
 					"The backup was made with a different key.");
@@ -94,7 +94,7 @@ internal static class Container
 				decryptor = StreamEncryption.CreateDecryptor(payloadStream, format, key.Span, manifestBytes, true);
 			}
 			catch (SecureSnapshotException e) when (e.Error == SecureSnapshotError.WrongKey
-				&& manifest.RecoveryKeyId.Length > 0)
+				&& namesKey)
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 					"The backup failed authentication: its manifest or key wrap was changed.",
@@ -130,10 +130,40 @@ internal static class Container
 
 			return manifest;
 		}
-		catch (InvalidDataException e)
+		catch (Exception e) when (IsMalformedZip(e))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, $"The backup is corrupt: {e.Message}", e);
 		}
+	}
+
+	// ZipArchive reports a damaged header as an unsupported feature when the changed bits happen to name one.
+	public static bool IsMalformedZip(Exception exception)
+	{
+		return exception is InvalidDataException or NotSupportedException;
+	}
+
+	// A snapshot whose manifest does not read would be reported as written and then removed by garbage
+	// collection, so the bytes are read back before anything is stored.
+	public static byte[] SerializeManifest(BackupManifest manifest)
+	{
+		var bytes = Serialize(manifest);
+		if (bytes.Length > MaxManifestBytes)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup manifest is too large.");
+		}
+
+		var read = SnapshotJson.TryDeserialize<BackupManifest>(bytes);
+		if (read is null
+			|| read.FormatVersion != BackupManifest.CurrentFormatVersion
+			|| read.Encryption is not { IsSupported: true }
+			|| read.BackupId != manifest.BackupId
+			|| read.CreatedAt != manifest.CreatedAt
+			|| read.RecoveryKeyId != manifest.RecoveryKeyId)
+		{
+			throw NotReadable("manifest");
+		}
+
+		return bytes;
 	}
 
 	public static void EnsureSupported(BackupManifest manifest)
@@ -175,8 +205,56 @@ internal static class Container
 			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup content index is too large.");
 		}
 
+		return ParseIndex(bytes, format);
+	}
+
+	// The name of an entry inside an archive payload.
+	public static string EntryName(string path, SnapshotFormat format)
+	{
+		return path == format.SeparateEntry?.Path ? path : FilesPrefix + path;
+	}
+
+	// The application completes the index after the content was written, so what it changed beyond its own
+	// fields would no longer describe that content.
+	public static byte[] SerializeIndex(
+		ContentIndex index,
+		WrittenIndex written,
+		SnapshotFormat format,
+		SnapshotLimits limits,
+		long? maxTotalBytes)
+	{
+		var bytes = SerializeIndex(index, format);
+		if (bytes.LongLength > limits.MaxContentIndexBytes)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup content index is too large.");
+		}
+
+		ContentIndex read;
+		try
+		{
+			read = ParseIndex(bytes, format);
+		}
+		catch (SecureSnapshotException e)
+		{
+			throw NotReadable("content index", e);
+		}
+
+		BackupContent.Validate(read, limits, maxTotalBytes);
+
+		if (!written.Matches(read))
+		{
+			throw NotReadable("content index");
+		}
+
+		return bytes;
+	}
+
+	private static ContentIndex ParseIndex(byte[] bytes, SnapshotFormat format)
+	{
 		var index = SnapshotJson.TryDeserialize<ContentIndex>(bytes);
-		if (index?.Entries is null || index.Entries.Any(item => item is null))
+		if (index?.Entries is null
+			|| index.Entries.Any(item => item is null)
+			|| index.Skipped?.Any(item => item is null) == true)
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup content index is not valid.");
 		}
@@ -187,17 +265,30 @@ internal static class Container
 		return index;
 	}
 
-	// The name of an entry inside an archive payload.
-	public static string EntryName(string path, SnapshotFormat format)
+	private static byte[] Serialize<T>(T document)
 	{
-		return path == format.SeparateEntry?.Path ? path : FilesPrefix + path;
+		try
+		{
+			return SnapshotJson.Serialize(document);
+		}
+		catch (JsonException e)
+		{
+			throw new InvalidOperationException("The application's fields are nested too deeply.", e);
+		}
 	}
 
-	public static byte[] SerializeIndex(ContentIndex index, SnapshotFormat format)
+	private static InvalidOperationException NotReadable(string document, Exception? inner = null)
+	{
+		return new InvalidOperationException(
+			$"The {document} would not read back as it was written. Check the application's own fields in it.",
+			inner);
+	}
+
+	private static byte[] SerializeIndex(ContentIndex index, SnapshotFormat format)
 	{
 		if (format.SeparateEntry is not { } separate)
 		{
-			return SnapshotJson.Serialize(index);
+			return Serialize(index);
 		}
 
 		if (index.Properties?.ContainsKey(separate.IndexProperty) == true)
@@ -209,10 +300,10 @@ internal static class Container
 		var entry = index.Entries.Find(item => item.Path == separate.Path);
 		if (entry is null)
 		{
-			return SnapshotJson.Serialize(index);
+			return Serialize(index);
 		}
 
-		return SnapshotJson.Serialize(new ContentIndex
+		return Serialize(new ContentIndex
 		{
 			Entries = [.. index.Entries.Where(item => !ReferenceEquals(item, entry))],
 			Skipped = index.Skipped,

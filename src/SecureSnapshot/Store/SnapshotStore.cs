@@ -180,7 +180,7 @@ public sealed class SnapshotStore : IDisposable
 				throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The snapshot holds too many entries.");
 			}
 
-			var draft = new SnapshotDraft(this, store, request, items, contents, objects, newBytes);
+			var draft = new SnapshotDraft(this, store, request, items, contents, objects, newBytes, newContent.Count);
 			store = null;
 
 			return draft;

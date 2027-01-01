@@ -527,6 +527,101 @@ public class SnapshotStoreTests
 		Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.UnsafePath));
 	}
 
+	[Test]
+	public async Task A_path_that_is_a_file_and_a_folder_in_the_index_is_refused_on_opening()
+	{
+		Seed("a.bin", 100);
+		Seed("b.bin", 100);
+		var snapshot = await Snapshot();
+		await RewriteIndex(snapshot,
+			index =>
+			{
+				index.Entries[0].Path = "a";
+				index.Entries[1].Path = "a/b";
+			});
+
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> _store.OpenSnapshotAsync(snapshot.StorageId, _key));
+
+		Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.UnsafePath));
+	}
+
+	[Test]
+	public async Task A_snapshot_that_does_not_open_is_not_reported_as_intact()
+	{
+		Seed("a.bin", 100);
+		var snapshot = await Snapshot();
+		await RewriteIndex(snapshot, index => index.Entries[0].Path = "../escape.txt");
+
+		var verified = await _store.VerifySnapshotAsync(snapshot.StorageId, _key);
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(verified.IsReadable, Is.False);
+			Assert.That(verified.IsIntact, Is.False);
+		});
+	}
+
+	[Test]
+	public async Task Content_recorded_with_two_sizes_is_refused_and_costs_no_object([Values] bool rightSizeLast)
+	{
+		Seed("a.bin", 100);
+		_files["b.bin"] = _files["a.bin"];
+		var snapshot = await Snapshot();
+		await RewriteIndex(snapshot, index => index.Entries[rightSizeLast ? 0 : 1].Size = 99);
+
+		var verified = await _store.VerifySnapshotAsync(snapshot.StorageId, _key);
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> _store.OpenSnapshotAsync(snapshot.StorageId, _key));
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.Corrupt));
+			Assert.That(verified.IsReadable, Is.False);
+			Assert.That(ObjectFiles(), Has.Count.EqualTo(1));
+		});
+	}
+
+	// Many entries sharing one small object: the store is tiny, what it claims to hold is not.
+	[Test]
+	public async Task A_snapshot_claiming_more_than_the_disk_holds_is_refused_before_anything_is_extracted()
+	{
+		Seed("a.bin", 100);
+		var snapshot = await Snapshot();
+		await RewriteIndex(snapshot,
+			index =>
+			{
+				var contentId = index.Entries[0].ContentId;
+				index.Entries.Clear();
+				index.Entries.AddRange(Enumerable.Range(0, 100_000)
+					.Select(i => new ContentEntry
+					{
+						Path = $"{i}",
+						Size = SnapshotLimits.Default.MaxEntryBytes,
+						ContentId = contentId
+					}));
+			});
+		var target = Path.Combine(_root, "restored");
+
+		await using (var content = await _store.OpenSnapshotAsync(snapshot.StorageId, _key))
+		{
+			Assert.ThrowsAsync<IOException>(() => content.ExtractAsync(target));
+		}
+
+		using var limited = new SnapshotStore(_storage,
+			Formats.App,
+			Path.Combine(_root, "work"),
+			new SnapshotStoreOptions { Limits = SnapshotLimits.Default with { MaxSnapshotBytes = 1L << 40 } });
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> limited.OpenSnapshotAsync(snapshot.StorageId, _key));
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).Any(), Is.False);
+			Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.TooLarge));
+		});
+	}
+
 	[TestCase("store/../x.snapshot")]
 	[TestCase("store/0123/snapshots/x.snapshot")]
 	[TestCase("elsewhere/0123456789abcdef0123456789abcdef/snapshots/x.snapshot")]

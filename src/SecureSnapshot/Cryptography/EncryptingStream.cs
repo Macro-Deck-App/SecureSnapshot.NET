@@ -111,8 +111,9 @@ public sealed class EncryptingStream : Stream
 			return;
 		}
 
-		EmitSegment(true);
+		// Set first: after a failed write, another final segment would use this nonce again.
 		_finished = true;
+		EmitSegment(true);
 		_destination.Flush();
 	}
 
@@ -178,11 +179,12 @@ public sealed class EncryptingStream : Stream
 		_header.SegmentNonce(_segment, isFinal, _nonce);
 		_cipher.Encrypt(_nonce, _buffer.AsSpan(0, _pending), ciphertext, _tag, _headerBytes);
 
+		_segment++;
+
 		_destination.Write(ciphertext);
 		_destination.Write(_tag);
 
 		_bytesWritten += _pending + _tag.Length;
-		_segment++;
 		_pending = 0;
 	}
 }

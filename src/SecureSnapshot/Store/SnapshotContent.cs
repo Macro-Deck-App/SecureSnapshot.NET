@@ -9,13 +9,11 @@ internal sealed class SnapshotContent : BackupContent
 		SnapshotStore owner,
 		OpenStore store,
 		BackupManifest manifest,
-		ContentIndex index,
-		SnapshotLimits limits)
+		ContentIndex index)
 		: base(manifest, index)
 	{
 		_owner = owner;
 		_store = store;
-		Validate(index, limits, null);
 	}
 
 	public override Task<Stream> OpenEntryAsync(ContentEntry entry, CancellationToken cancellationToken = default)

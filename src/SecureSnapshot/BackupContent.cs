@@ -1,3 +1,5 @@
+using SecureSnapshot.Internal;
+
 namespace SecureSnapshot;
 
 /// <summary>
@@ -34,8 +36,14 @@ public abstract class BackupContent : IAsyncDisposable
 	/// <summary>
 	/// Writes every entry to <paramref name="directory"/> under its path. The directory must not exist or be
 	/// empty: files are created, never overwritten, so a symbolic link placed there beforehand cannot redirect
-	/// a write.
+	/// a write. Nothing is written when an entry cannot have its name there or the volume has less space left
+	/// than <see cref="ContentBytes"/>.
 	/// </summary>
+	/// <exception cref="SecureSnapshotException">
+	/// <see cref="SecureSnapshotError.UnsafePath"/> for a name this file system would change, otherwise as
+	/// <see cref="OpenEntryAsync"/>.
+	/// </exception>
+	/// <exception cref="IOException">The directory is not empty, or the volume is too full.</exception>
 	public async Task ExtractAsync(
 		string directory,
 		IProgress<long>? bytesWritten = null,
@@ -46,11 +54,16 @@ public abstract class BackupContent : IAsyncDisposable
 			throw new IOException($"'{directory}' is not empty.");
 		}
 
+		var targets = Index.Entries.Select(entry => (Entry: entry, Path: TargetOf(directory, entry))).ToList();
 		Directory.CreateDirectory(directory);
-
-		foreach (var entry in Index.Entries)
+		if (VolumeSpace.Available(directory) < ContentBytes)
 		{
-			await Extract(directory, entry, bytesWritten, cancellationToken);
+			throw new IOException($"The volume of '{directory}' has not enough space for the backup.");
+		}
+
+		foreach (var (entry, path) in targets)
+		{
+			await Extract(entry, path, bytesWritten, cancellationToken);
 		}
 	}
 
@@ -80,7 +93,13 @@ public abstract class BackupContent : IAsyncDisposable
 					$"The backup entry '{entry.Path}' cannot be restored safely.");
 			}
 
-			if (entry.Size < 0 || entry.Size > limits.MaxEntryBytes)
+			if (entry.Size < 0)
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
+					$"The backup entry '{entry.Path}' has an impossible size.");
+			}
+
+			if (entry.Size > limits.MaxEntryBytes)
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
 					$"The backup entry '{entry.Path}' is too large.");
@@ -92,17 +111,27 @@ public abstract class BackupContent : IAsyncDisposable
 				throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup is too large.");
 			}
 		}
+
+		if (SafePaths.FindFolderConflict(seen) is { } conflict)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
+				$"The backup entry '{conflict}' is a file and a folder.");
+		}
+	}
+
+	private static string TargetOf(string directory, ContentEntry entry)
+	{
+		return SafePaths.ResolveInside(directory, entry.Path)
+			?? throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
+				$"The backup entry '{entry.Path}' cannot be restored safely.");
 	}
 
 	private async Task Extract(
-		string directory,
 		ContentEntry entry,
+		string target,
 		IProgress<long>? bytesWritten,
 		CancellationToken cancellationToken)
 	{
-		var target = SafePaths.ResolveInside(directory, entry.Path)
-			?? throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
-				$"The backup entry '{entry.Path}' cannot be restored safely.");
 		Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
 		await using var source = await OpenEntryAsync(entry, cancellationToken);

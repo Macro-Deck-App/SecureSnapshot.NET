@@ -18,14 +18,15 @@ public static class SafePaths
 			return false;
 		}
 
-		var segments = path.Split('/');
-		if (segments[0].Length >= 2 && segments[0][1] == ':' && char.IsAsciiLetter(segments[0][0]))
+		if (path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]))
 		{
 			return false;
 		}
 
-		foreach (var segment in segments)
+		var characters = path.AsSpan();
+		foreach (var range in characters.Split('/'))
 		{
+			var segment = characters[range];
 			if (segment is "" or "." or ".." || OperatingSystem.IsWindows() && segment.Contains(':'))
 			{
 				return false;
@@ -37,8 +38,9 @@ public static class SafePaths
 
 	/// <summary>
 	/// The full path of <paramref name="relativePath"/> under <paramref name="root"/>, or null when it is not a
-	/// safe entry path or would resolve outside the root. Symbolic links already inside the root are not
-	/// resolved, so restore into a directory nothing else writes to.
+	/// safe entry path, would resolve outside the root or would get another name there, as Windows does by
+	/// removing dots and spaces at the end. Symbolic links already inside the root are not resolved, so restore
+	/// into a directory nothing else writes to.
 	/// </summary>
 	public static string? ResolveInside(string root, string? relativePath)
 	{
@@ -48,8 +50,45 @@ public static class SafePaths
 		}
 
 		var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
-		var full = Path.GetFullPath(Path.Combine(fullRoot, relativePath!.Replace('/', Path.DirectorySeparatorChar)));
+		var path = fullRoot + relativePath!.Replace('/', Path.DirectorySeparatorChar);
 
-		return full.StartsWith(fullRoot, StringComparison.Ordinal) ? full : null;
+		return string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal) ? path : null;
+	}
+
+	// A path that is also a folder of another one. No directory can hold both. Sorted with the separator
+	// first, whatever is inside a path follows it directly, so the cost does not grow with the nesting.
+	internal static string? FindFolderConflict(IEnumerable<string> paths)
+	{
+		var sorted = paths.ToArray();
+		Array.Sort(sorted, CompareSeparatorFirst);
+
+		for (var i = 1; i < sorted.Length; i++)
+		{
+			var folder = sorted[i - 1];
+			if (sorted[i].Length > folder.Length
+				&& sorted[i][folder.Length] == '/'
+				&& sorted[i].StartsWith(folder, StringComparison.Ordinal))
+			{
+				return folder;
+			}
+		}
+
+		return null;
+	}
+
+	private static int CompareSeparatorFirst(string left, string right)
+	{
+		var common = left.AsSpan().CommonPrefixLength(right);
+		if (common == left.Length || common == right.Length)
+		{
+			return left.Length.CompareTo(right.Length);
+		}
+
+		return Rank(left[common]).CompareTo(Rank(right[common]));
+	}
+
+	private static int Rank(char character)
+	{
+		return character == '/' ? -1 : character;
 	}
 }

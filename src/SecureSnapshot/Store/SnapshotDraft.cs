@@ -80,8 +80,9 @@ public sealed class SnapshotDraft : IAsyncDisposable
 			var index = BuildIndex();
 			var writtenIndex = new WrittenIndex(index);
 			_request.CompleteIndex?.Invoke(index);
+			var limits = _owner.Options.Limits;
 			var indexBytes
-				= Container.SerializeIndex(index, writtenIndex, _owner.Format, _owner.Options.Limits, null);
+				= Container.SerializeIndex(index, writtenIndex, _owner.Format, limits, limits.MaxSnapshotBytes);
 
 			var manifest = _request.Manifest;
 			manifest.RecoveryKeyId = _store.RecoveryKeyId;
@@ -96,7 +97,7 @@ public sealed class SnapshotDraft : IAsyncDisposable
 			}
 
 			var storageId = _owner.SnapshotId(_store, manifest);
-			if (_contents.Contains(storageId))
+			if (_contents.Snapshots.Contains(storageId))
 			{
 				throw new InvalidOperationException(
 					"A snapshot with this backup id and creation time exists. Use a new manifest for every snapshot.");

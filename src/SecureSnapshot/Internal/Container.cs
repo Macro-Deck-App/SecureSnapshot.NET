@@ -16,6 +16,9 @@ internal static class Container
 	private const int MaxOuterEntries = 8;
 	private const int MaxManifestBytes = 256 * 1024;
 
+	// What a container holds besides its payload: the manifest and the ZIP records.
+	private const int ContainerOverhead = 1 << 20;
+
 	public static async Task<EncryptingStream> BeginWrite(
 		ZipArchive outer,
 		byte[] manifestBytes,
@@ -36,18 +39,21 @@ internal static class Container
 		return StreamEncryption.CreateEncryptor(payloadStream, format, key.Span, manifestBytes);
 	}
 
-	public static async Task<BackupManifest?> ReadManifest(Stream container, CancellationToken cancellationToken)
+	public static async Task<(BackupManifest? Manifest, int Bytes)> ReadManifest(
+		Stream container,
+		long maxPayloadBytes,
+		CancellationToken cancellationToken)
 	{
 		try
 		{
-			using var outer = new ZipArchive(container, ZipArchiveMode.Read, true);
+			using var outer = await OpenOuter(container, maxPayloadBytes, cancellationToken);
 			var bytes = await ReadManifestBytes(outer, cancellationToken);
 
-			return bytes is null ? null : SnapshotJson.TryDeserialize<BackupManifest>(bytes);
+			return bytes is null ? default : (SnapshotJson.TryDeserialize<BackupManifest>(bytes), bytes.Length);
 		}
 		catch (Exception e) when (IsMalformedZip(e))
 		{
-			return null;
+			return default;
 		}
 	}
 
@@ -65,7 +71,7 @@ internal static class Container
 	{
 		try
 		{
-			using var outer = new ZipArchive(container, ZipArchiveMode.Read, true);
+			using var outer = await OpenOuter(container, maxPayloadBytes, cancellationToken);
 			var manifestBytes = await ReadManifestBytes(outer, cancellationToken)
 				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 					"The backup has no readable manifest.");
@@ -184,9 +190,10 @@ internal static class Container
 	public static async Task<ContentIndex> ReadIndex(
 		ZipArchive payload,
 		SnapshotFormat format,
-		long maxIndexBytes,
+		SnapshotLimits limits,
 		CancellationToken cancellationToken)
 	{
+		var maxIndexBytes = limits.MaxContentIndexBytes;
 		var entry = payload.GetEntry(ContentIndexEntry)
 			?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup has no content index.");
 		if (entry.Length > maxIndexBytes)
@@ -205,7 +212,7 @@ internal static class Container
 			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup content index is too large.");
 		}
 
-		return ParseIndex(bytes, format);
+		return ParseIndex(bytes, format, limits);
 	}
 
 	// The name of an entry inside an archive payload.
@@ -232,9 +239,9 @@ internal static class Container
 		ContentIndex read;
 		try
 		{
-			read = ParseIndex(bytes, format);
+			read = ParseIndex(bytes, format, limits);
 		}
-		catch (SecureSnapshotException e)
+		catch (SecureSnapshotException e) when (e.Error == SecureSnapshotError.Corrupt)
 		{
 			throw NotReadable("content index", e);
 		}
@@ -249,8 +256,14 @@ internal static class Container
 		return bytes;
 	}
 
-	private static ContentIndex ParseIndex(byte[] bytes, SnapshotFormat format)
+	private static ContentIndex ParseIndex(byte[] bytes, SnapshotFormat format, SnapshotLimits limits)
 	{
+		if (JsonValues.AreMoreThan(bytes, limits.MaxContentIndexValues))
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
+				"The backup content index holds too many values.");
+		}
+
 		var index = SnapshotJson.TryDeserialize<ContentIndex>(bytes);
 		if (index?.Entries is null
 			|| index.Entries.Any(item => item is null)
@@ -332,13 +345,68 @@ internal static class Container
 		index.Entries.Insert(0, entry);
 	}
 
+	private static async Task<ZipArchive> OpenOuter(
+		Stream container,
+		long maxPayloadBytes,
+		CancellationToken cancellationToken)
+	{
+		// ZipArchive would copy a stream it cannot seek in into memory, whatever its size.
+		var zip = container.CanSeek
+			? container
+			: await CopyToTemporaryFile(container, maxPayloadBytes, cancellationToken);
+		try
+		{
+			if (!await ZipDirectory.IsWithin(zip, MaxOuterEntries, long.MaxValue, cancellationToken))
+			{
+				throw new InvalidDataException("The ZIP holds more entries than a backup.");
+			}
+
+			return new ZipArchive(zip, ZipArchiveMode.Read, container.CanSeek);
+		}
+		catch when (!container.CanSeek)
+		{
+			await zip.DisposeAsync();
+			throw;
+		}
+	}
+
+	private static async Task<Stream> CopyToTemporaryFile(
+		Stream container,
+		long maxPayloadBytes,
+		CancellationToken cancellationToken)
+	{
+		var limit = maxPayloadBytes > long.MaxValue - ContainerOverhead
+			? long.MaxValue
+			: maxPayloadBytes + ContainerOverhead;
+		var copy = TemporaryFile.Create(Path.GetTempPath());
+		try
+		{
+			var buffer = new byte[81_920];
+			while (true)
+			{
+				var read = await container.ReadAsync(buffer, cancellationToken);
+				if (read == 0)
+				{
+					return copy;
+				}
+
+				if (copy.Length + read > limit)
+				{
+					throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup is too large.");
+				}
+
+				await copy.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+			}
+		}
+		catch
+		{
+			await copy.DisposeAsync();
+			throw;
+		}
+	}
+
 	private static async Task<byte[]?> ReadManifestBytes(ZipArchive outer, CancellationToken cancellationToken)
 	{
-		if (outer.Entries.Count > MaxOuterEntries)
-		{
-			return null;
-		}
-
 		var entry = outer.GetEntry(ManifestEntry);
 		if (entry is null || entry.Length > MaxManifestBytes)
 		{

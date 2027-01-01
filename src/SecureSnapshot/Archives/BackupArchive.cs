@@ -35,6 +35,132 @@ public static class BackupArchive
 		RecoveryKey key,
 		CancellationToken cancellationToken = default)
 	{
+		// A key disposed while the write is running is zeroed, and the archive must not be encrypted under that.
+		var keyBytes = key.Memory.ToArray();
+		try
+		{
+			return await Write(destination, request, key, keyBytes, cancellationToken);
+		}
+		finally
+		{
+			CryptographicOperations.ZeroMemory(keyBytes);
+		}
+	}
+
+	/// <summary>
+	/// Reads the manifest without any key, so a foreign archive can be described before its key is asked
+	/// for. Returns null for a file that is not an archive. The result is unauthenticated.
+	/// </summary>
+	/// <remarks>
+	/// A stream that cannot seek is copied to a temporary file first, here and in the methods below.
+	/// </remarks>
+	public static async Task<BackupManifest?> ReadManifestAsync(
+		Stream archive,
+		CancellationToken cancellationToken = default)
+	{
+		var (manifest, _) = await Container.ReadManifest(archive,
+			SnapshotLimits.Default.MaxArchiveBytes,
+			cancellationToken);
+
+		return manifest;
+	}
+
+	/// <summary>
+	/// Decrypts and authenticates the whole payload without unpacking or storing it, to check an archive end to end.
+	/// </summary>
+	/// <exception cref="SecureSnapshotException">
+	/// <see cref="SecureSnapshotError.WrongKey"/> when the manifest names a different key, and
+	/// <see cref="SecureSnapshotError.Corrupt"/> when it names this key but the archive does not authenticate.
+	/// </exception>
+	public static async Task VerifyAsync(
+		Stream archive,
+		RecoveryKey key,
+		SnapshotLimits? limits = null,
+		IProgress<long>? bytesProcessed = null,
+		CancellationToken cancellationToken = default)
+	{
+		await Container.DecryptPayload(archive,
+			key.Format,
+			key.Memory,
+			key.Id,
+			Stream.Null,
+			(limits ?? SnapshotLimits.Default).MaxArchiveBytes,
+			bytesProcessed,
+			cancellationToken);
+	}
+
+	/// <summary>
+	/// Decrypts and authenticates the whole archive before returning its content.
+	/// </summary>
+	/// <param name="workDirectory">
+	/// Receives the decrypted payload as a temporary file, which holds plaintext until the returned content
+	/// is disposed. It must be a directory only this process writes to.
+	/// </param>
+	public static async Task<BackupContent> OpenAsync(
+		Stream archive,
+		RecoveryKey key,
+		string workDirectory,
+		SnapshotLimits? limits = null,
+		IProgress<long>? bytesDecrypted = null,
+		CancellationToken cancellationToken = default)
+	{
+		limits ??= SnapshotLimits.Default;
+		Directory.CreateDirectory(workDirectory);
+
+		var payloadFile = TemporaryFile.Create(workDirectory);
+
+		try
+		{
+			var manifest = await Container.DecryptPayload(archive,
+				key.Format,
+				key.Memory,
+				key.Id,
+				payloadFile,
+				limits.MaxArchiveBytes,
+				bytesDecrypted,
+				cancellationToken);
+
+			// The index names every path as well, in more bytes than the directory needs for it.
+			if (!await ZipDirectory.IsWithin(payloadFile,
+				limits.MaxEntries + 2L,
+				limits.MaxContentIndexBytes + 1024,
+				cancellationToken))
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup holds too many entries.");
+			}
+
+			var payload = new ZipArchive(payloadFile, ZipArchiveMode.Read, false);
+			try
+			{
+				var index = await Container.ReadIndex(payload, key.Format, limits, cancellationToken);
+
+				return new ArchiveContent(manifest, index, key.Format, limits, payload);
+			}
+			catch
+			{
+				payload.Dispose();
+				throw;
+			}
+		}
+		catch (Exception e) when (Container.IsMalformedZip(e))
+		{
+			await payloadFile.DisposeAsync();
+			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, $"The backup is corrupt: {e.Message}", e);
+		}
+		catch
+		{
+			await payloadFile.DisposeAsync();
+			throw;
+		}
+	}
+
+	private static async Task<ContentIndex> Write(
+		Stream destination,
+		ArchiveWriteRequest request,
+		RecoveryKey key,
+		byte[] keyBytes,
+		CancellationToken cancellationToken)
+	{
 		var limits = request.Limits;
 		if (request.Files.Count > limits.MaxEntries)
 		{
@@ -51,7 +177,7 @@ public static class BackupArchive
 
 		using var outer = new ZipArchive(destination, ZipArchiveMode.Create, true);
 		await using (var encryptor
-			= await Container.BeginWrite(outer, manifestBytes, key.Format, key.Memory, cancellationToken))
+			= await Container.BeginWrite(outer, manifestBytes, key.Format, keyBytes, cancellationToken))
 		{
 			try
 			{
@@ -112,111 +238,6 @@ public static class BackupArchive
 		}
 
 		return index;
-	}
-
-	/// <summary>
-	/// Reads the manifest without any key, so a foreign archive can be described before its key is asked
-	/// for. Returns null for a file that is not an archive. The result is unauthenticated.
-	/// </summary>
-	public static Task<BackupManifest?> ReadManifestAsync(Stream archive, CancellationToken cancellationToken = default)
-	{
-		return Container.ReadManifest(archive, cancellationToken);
-	}
-
-	/// <summary>
-	/// Decrypts and authenticates the whole payload without unpacking or storing it, to check an archive end to end.
-	/// </summary>
-	/// <exception cref="SecureSnapshotException">
-	/// <see cref="SecureSnapshotError.WrongKey"/> when the manifest names a different key, and
-	/// <see cref="SecureSnapshotError.Corrupt"/> when it names this key but the archive does not authenticate.
-	/// </exception>
-	public static async Task VerifyAsync(
-		Stream archive,
-		RecoveryKey key,
-		SnapshotLimits? limits = null,
-		IProgress<long>? bytesProcessed = null,
-		CancellationToken cancellationToken = default)
-	{
-		await Container.DecryptPayload(archive,
-			key.Format,
-			key.Memory,
-			key.Id,
-			Stream.Null,
-			(limits ?? SnapshotLimits.Default).MaxArchiveBytes,
-			bytesProcessed,
-			cancellationToken);
-	}
-
-	/// <summary>
-	/// Decrypts and authenticates the whole archive before returning its content.
-	/// </summary>
-	/// <param name="workDirectory">
-	/// Receives the decrypted payload as a temporary file, which holds plaintext until the returned content
-	/// is disposed. It must be a directory only this process writes to.
-	/// </param>
-	public static async Task<BackupContent> OpenAsync(
-		Stream archive,
-		RecoveryKey key,
-		string workDirectory,
-		SnapshotLimits? limits = null,
-		IProgress<long>? bytesDecrypted = null,
-		CancellationToken cancellationToken = default)
-	{
-		limits ??= SnapshotLimits.Default;
-		Directory.CreateDirectory(workDirectory);
-
-		var payloadPath = Path.Combine(workDirectory, $"{Guid.NewGuid():N}.payload");
-		var payloadFile = new FileStream(payloadPath,
-			FileMode.CreateNew,
-			FileAccess.ReadWrite,
-			FileShare.None,
-			81_920,
-			FileOptions.DeleteOnClose);
-
-		try
-		{
-			var manifest = await Container.DecryptPayload(archive,
-				key.Format,
-				key.Memory,
-				key.Id,
-				payloadFile,
-				limits.MaxArchiveBytes,
-				bytesDecrypted,
-				cancellationToken);
-			payloadFile.Position = 0;
-
-			var payload = new ZipArchive(payloadFile, ZipArchiveMode.Read, false);
-			try
-			{
-				if (payload.Entries.Count > limits.MaxEntries + 2L)
-				{
-					throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
-						"The backup holds too many entries.");
-				}
-
-				var index = await Container.ReadIndex(payload,
-					key.Format,
-					limits.MaxContentIndexBytes,
-					cancellationToken);
-
-				return new ArchiveContent(manifest, index, key.Format, limits, payload);
-			}
-			catch
-			{
-				payload.Dispose();
-				throw;
-			}
-		}
-		catch (Exception e) when (Container.IsMalformedZip(e))
-		{
-			await payloadFile.DisposeAsync();
-			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, $"The backup is corrupt: {e.Message}", e);
-		}
-		catch
-		{
-			await payloadFile.DisposeAsync();
-			throw;
-		}
 	}
 
 	private static async Task<ContentEntry?> WriteSource(

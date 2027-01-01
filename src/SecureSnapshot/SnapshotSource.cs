@@ -59,15 +59,9 @@ public sealed class SnapshotSource
 			}
 		}
 
-		foreach (var path in seen)
+		if (SafePaths.FindFolderConflict(seen) is { } conflict)
 		{
-			for (var end = path.LastIndexOf('/'); end > 0; end = path.LastIndexOf('/', end - 1))
-			{
-				if (seen.Contains(path[..end]))
-				{
-					throw new ArgumentException($"'{path[..end]}' is listed as a file and as a folder.", parameterName);
-				}
-			}
+			throw new ArgumentException($"'{conflict}' is listed as a file and as a folder.", parameterName);
 		}
 	}
 

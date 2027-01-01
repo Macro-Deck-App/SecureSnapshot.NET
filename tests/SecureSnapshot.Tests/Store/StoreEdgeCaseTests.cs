@@ -368,7 +368,7 @@ public class StoreEdgeCaseTests
 	{
 		var first = await Snapshot(Sources.Of("a.txt", "a"));
 
-		Assert.CatchAsync<Exception>(() => Commit(new SnapshotRequest { Manifest = manifest }));
+		UnreadableDocuments.AssertRefused(() => Commit(new SnapshotRequest { Manifest = manifest }));
 
 		await AssertOnlyIntact(first);
 	}
@@ -379,10 +379,10 @@ public class StoreEdgeCaseTests
 	{
 		var first = await Snapshot(Sources.Of("a.txt", "a"));
 
-		Assert.CatchAsync<Exception>(() => Commit(new SnapshotRequest
+		UnreadableDocuments.AssertRefused(() => Commit(new SnapshotRequest
 		{
 			Manifest = new BackupManifest(),
-			Files = [Sources.Of("a.txt", "a"), Sources.Of("b.txt", "b")],
+			Files = [Sources.Of("a.txt", "a"), Sources.Of("b.txt", "b"), Sources.Unreadable("locked.txt")],
 			CompleteIndex = change
 		}));
 

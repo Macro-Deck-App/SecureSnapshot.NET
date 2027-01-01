@@ -27,6 +27,29 @@ internal static class UnreadableDocuments
 		yield return Change("path that leaves the directory", index => index.Entries[0].Path = "../a.txt");
 		yield return Change("two entries with one path", index => index.Entries[0].Path = "b.txt");
 		yield return Change("negative size", index => index.Entries[0].Size = -1);
+		yield return Change("another size", index => index.Entries[0].Size++);
+		yield return Change("another path", index => index.Entries[0].Path = "renamed.txt");
+		yield return Change("file below another file", index => index.Entries[0].Path = "b.txt/x");
+		yield return Change("entry without content",
+			index => index.Entries.Add(new ContentEntry { Path = "extra.txt", Size = 1 }));
+		yield return Change("entry removed", index => index.Entries.RemoveAt(0));
+		yield return Change("no content id",
+			index => index.Entries[0].ContentId = index.Entries[0].ContentId is null
+				? "aa"
+				: null);
+		yield return Change("content id in another case", index => index.Entries[0].ContentId = "AA");
+		yield return Change("negative stored length", index => index.Entries[0].StoredLength = -1);
+		yield return Change("another checksum", index => index.Entries[0].Sha256 = new string('0', 64));
+		yield return Change("skipped entry removed", index => index.Skipped.Clear());
+		yield return Change("shadows the skipped entries",
+			index => index.Properties = Json.Properties(("Skipped", Array.Empty<string>())));
+	}
+
+	public static void AssertRefused(Func<Task> write)
+	{
+		var refusal = Assert.CatchAsync(write);
+
+		Assert.That(refusal, Is.InstanceOf<InvalidOperationException>().Or.InstanceOf<SecureSnapshotException>());
 	}
 
 	private static TestCaseData Manifest(string name, params (string Name, object Value)[] properties)

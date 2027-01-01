@@ -22,6 +22,7 @@ public sealed class EncryptingStream : Stream
 	private readonly byte[] _nonce = new byte[StreamHeader.NonceBytes];
 	private readonly byte[] _tag = new byte[StreamHeader.TagBytes];
 
+	private long _bytesWritten = StreamHeader.TotalBytes;
 	private int _pending;
 	private uint _segment;
 	private bool _finished;
@@ -42,7 +43,8 @@ public sealed class EncryptingStream : Stream
 		_ciphertext = new byte[header.ChunkSize];
 	}
 
-	internal long BytesWritten { get; private set; } = StreamHeader.TotalBytes;
+	// The length of the stream once Finish has written the pending segment.
+	internal long FinishedLength => _bytesWritten + _pending + StreamHeader.TagBytes;
 
 	public override bool CanRead => false;
 
@@ -179,7 +181,7 @@ public sealed class EncryptingStream : Stream
 		_destination.Write(ciphertext);
 		_destination.Write(_tag);
 
-		BytesWritten += _pending + _tag.Length;
+		_bytesWritten += _pending + _tag.Length;
 		_segment++;
 		_pending = 0;
 	}

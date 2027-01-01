@@ -13,6 +13,10 @@ namespace SecureSnapshot;
 /// </remarks>
 public sealed class SnapshotSource
 {
+	/// <exception cref="ArgumentException">
+	/// The path is not a <see cref="SafePaths.IsSafeEntryPath">safe entry path</see> or holds half of a surrogate
+	/// pair, which a Windows file name can.
+	/// </exception>
 	public SnapshotSource(string path, Func<CancellationToken, ValueTask<Stream>> open)
 	{
 		if (!SafePaths.IsSafeEntryPath(path))

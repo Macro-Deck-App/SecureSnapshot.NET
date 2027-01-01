@@ -19,6 +19,16 @@ public static class BackupArchive
 	/// <paramref name="destination"/> holds a valid archive only once this returns. Write to a temporary
 	/// file and move it into place, so an interrupted export never leaves a file that looks complete.
 	/// </remarks>
+	/// <exception cref="ArgumentException">
+	/// Two sources have the same path, or the path of one is a folder of another.
+	/// </exception>
+	/// <exception cref="InvalidOperationException">
+	/// The application's fields in the manifest or the index keep it from reading back as it was written, or
+	/// <see cref="ArchiveWriteRequest.CompleteIndex"/> changed more than those fields.
+	/// </exception>
+	/// <exception cref="SecureSnapshotException">
+	/// <see cref="SecureSnapshotError.TooLarge"/> when the backup exceeds the limits.
+	/// </exception>
 	public static async Task<ContentIndex> WriteAsync(
 		Stream destination,
 		ArchiveWriteRequest request,
@@ -73,19 +83,26 @@ public static class BackupArchive
 						index.Entries.Add(entry);
 					}
 
+					var writtenIndex = new WrittenIndex(index);
 					request.CompleteIndex?.Invoke(index);
 
 					// Written last so it can describe every entry before it. Readers look it up by name.
-					var indexBytes = Container.SerializeIndex(index, key.Format, limits, limits.MaxArchiveBytes);
+					var indexBytes = Container.SerializeIndex(index,
+						writtenIndex,
+						key.Format,
+						limits,
+						limits.MaxArchiveBytes);
 					await WriteEntry(inner, Container.ContentIndexEntry, indexBytes, cancellationToken);
 				}
 
-				encryptor.Finish();
-				if (encryptor.BytesWritten > limits.MaxArchiveBytes)
+				// Checked before the final segment, which would turn the refused file into a valid archive.
+				if (encryptor.FinishedLength > limits.MaxArchiveBytes)
 				{
 					throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
 						"The backup is too large for one archive.");
 				}
+
+				encryptor.Finish();
 			}
 			catch
 			{

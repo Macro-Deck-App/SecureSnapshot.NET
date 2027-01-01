@@ -95,6 +95,9 @@ public sealed class SnapshotStore : IDisposable
 	/// Reads every source once to find what the store does not hold yet, without writing anything. The
 	/// returned draft holds this store's lock until it is committed or disposed.
 	/// </summary>
+	/// <exception cref="ArgumentException">
+	/// Two sources have the same path, or the path of one is a folder of another.
+	/// </exception>
 	/// <exception cref="SecureSnapshotException">
 	/// <see cref="SecureSnapshotError.TooLarge"/> when an entry or the index exceeds the limits.
 	/// </exception>

@@ -142,8 +142,8 @@ internal static class Container
 		return exception is InvalidDataException or NotSupportedException;
 	}
 
-	// Serializes the manifest and makes sure a reader gets the same one from the bytes. A snapshot whose
-	// manifest does not read would otherwise be written as a success and removed by garbage collection.
+	// A snapshot whose manifest does not read would be reported as written and then removed by garbage
+	// collection, so the bytes are read back before anything is stored.
 	public static byte[] SerializeManifest(BackupManifest manifest)
 	{
 		var bytes = Serialize(manifest);
@@ -214,10 +214,11 @@ internal static class Container
 		return path == format.SeparateEntry?.Path ? path : FilesPrefix + path;
 	}
 
-	// Serializes the index and makes sure a reader with the same limits accepts the bytes and gets the same
-	// entries from them, whatever the application put into the index or its properties.
+	// The application completes the index after the content was written, so what it changed beyond its own
+	// fields would no longer describe that content.
 	public static byte[] SerializeIndex(
 		ContentIndex index,
+		WrittenIndex written,
 		SnapshotFormat format,
 		SnapshotLimits limits,
 		long? maxTotalBytes)
@@ -240,13 +241,7 @@ internal static class Container
 
 		BackupContent.Validate(read, limits, maxTotalBytes);
 
-		var written = index.Entries.ToDictionary(entry => entry.Path, StringComparer.Ordinal);
-		if (written.Count != read.Entries.Count
-			|| !read.Entries.All(entry => written.TryGetValue(entry.Path, out var original)
-				&& entry.Size == original.Size
-				&& entry.Sha256 == original.Sha256
-				&& entry.ContentId == original.ContentId
-				&& entry.StoredLength == original.StoredLength))
+		if (!written.Matches(read))
 		{
 			throw NotReadable("content index");
 		}

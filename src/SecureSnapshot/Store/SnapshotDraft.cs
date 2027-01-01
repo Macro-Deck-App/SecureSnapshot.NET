@@ -59,8 +59,9 @@ public sealed class SnapshotDraft : IAsyncDisposable
 	/// is recorded as skipped, unless it is required.
 	/// </remarks>
 	/// <exception cref="InvalidOperationException">
-	/// The manifest was already used for another snapshot, or the application's fields in the manifest or the
-	/// index keep it from reading back as it was written.
+	/// The manifest was already used for another snapshot, the application's fields in the manifest or the index
+	/// keep it from reading back as it was written, or <see cref="SnapshotRequest.CompleteIndex"/> changed more
+	/// than those fields.
 	/// </exception>
 	public async Task<StoredSnapshot> CommitAsync(
 		IProgress<long>? bytesWritten = null,
@@ -77,8 +78,10 @@ public sealed class SnapshotDraft : IAsyncDisposable
 			await ValidateNewContent(written, cancellationToken);
 
 			var index = BuildIndex();
+			var writtenIndex = new WrittenIndex(index);
 			_request.CompleteIndex?.Invoke(index);
-			var indexBytes = Container.SerializeIndex(index, _owner.Format, _owner.Options.Limits, null);
+			var indexBytes
+				= Container.SerializeIndex(index, writtenIndex, _owner.Format, _owner.Options.Limits, null);
 
 			var manifest = _request.Manifest;
 			manifest.RecoveryKeyId = _store.RecoveryKeyId;

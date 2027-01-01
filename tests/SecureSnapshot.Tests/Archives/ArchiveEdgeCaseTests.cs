@@ -207,10 +207,29 @@ public class ArchiveEdgeCaseTests
 		Assert.That(written, Is.Positive);
 	}
 
+	[Test]
+	public async Task An_archive_refused_for_its_size_is_not_left_behind_as_a_valid_one()
+	{
+		using var written = new MemoryStream();
+		var request = new ArchiveWriteRequest
+		{
+			Manifest = new BackupManifest(),
+			Files =
+				[new SnapshotSource("a.zip", _ => ValueTask.FromResult<Stream>(new MemoryStream(new byte[19_900])))],
+			Limits = new SnapshotLimits { MaxArchiveBytes = 20_000 }
+		};
+
+		var refusal = Assert.ThrowsAsync<SecureSnapshotException>(() =>
+			BackupArchive.WriteAsync(written, request, _key));
+
+		Assert.That(refusal!.Error, Is.EqualTo(SecureSnapshotError.TooLarge));
+		await AssertUnusable(written.ToArray());
+	}
+
 	[TestCaseSource(typeof(UnreadableDocuments), nameof(UnreadableDocuments.Manifests))]
 	public void A_manifest_that_would_not_read_back_is_refused_when_writing(BackupManifest manifest)
 	{
-		Assert.CatchAsync<Exception>(() => BackupArchive.WriteAsync(new MemoryStream(),
+		UnreadableDocuments.AssertRefused(() => BackupArchive.WriteAsync(new MemoryStream(),
 			new ArchiveWriteRequest { Manifest = manifest },
 			_key));
 	}
@@ -218,11 +237,11 @@ public class ArchiveEdgeCaseTests
 	[TestCaseSource(typeof(UnreadableDocuments), nameof(UnreadableDocuments.IndexChanges))]
 	public void An_index_that_would_not_read_back_is_refused_when_writing(Action<ContentIndex> change)
 	{
-		Assert.CatchAsync<Exception>(() => BackupArchive.WriteAsync(new MemoryStream(),
+		UnreadableDocuments.AssertRefused(() => BackupArchive.WriteAsync(new MemoryStream(),
 			new ArchiveWriteRequest
 			{
 				Manifest = new BackupManifest(),
-				Files = [Sources.Of("a.txt", "a"), Sources.Of("b.txt", "b")],
+				Files = [Sources.Of("a.txt", "a"), Sources.Of("b.txt", "b"), Sources.Unreadable("locked.txt")],
 				CompleteIndex = change
 			},
 			_key));

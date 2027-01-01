@@ -13,6 +13,51 @@ public class StreamMisuseTests
 	private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
 
 	[Test]
+	public void A_stream_that_failed_never_reaches_its_end_when_the_caller_reads_on()
+	{
+		var stream = Encrypt(RandomNumberGenerator.GetBytes(Segment + 100));
+		const int Block = Segment + SpecStream.TagBytes;
+		byte[] inserted =
+		[
+			.. stream[..(SpecStream.HeaderBytes + Block)], .. new byte[Block],
+			.. stream[(SpecStream.HeaderBytes + Block)..]
+		];
+		using var decryptor = StreamEncryption.CreateDecryptor(new MemoryStream(inserted), Formats.App, _key, []);
+		decryptor.ReadExactly(new byte[Segment]);
+
+		for (var attempt = 0; attempt < 3; attempt++)
+		{
+			Assert.Throws<SecureSnapshotException>(() => decryptor.ReadByte(), $"attempt {attempt}");
+		}
+
+		Assert.That(() => decryptor.Read([]), Throws.TypeOf<SecureSnapshotException>());
+	}
+
+	[Test]
+	public void A_disposed_decryptor_throws_instead_of_returning_bytes()
+	{
+		var decryptor = StreamEncryption.CreateDecryptor(new MemoryStream(Encrypt([1, 2, 3])), Formats.App, _key, []);
+		decryptor.ReadByte();
+		decryptor.Dispose();
+		decryptor.Dispose();
+
+		Assert.Throws<ObjectDisposedException>(() => decryptor.ReadByte());
+	}
+
+	// The source fails once before the second segment and then goes on as if nothing had happened.
+	[Test]
+	public void A_stream_whose_source_failed_once_never_reaches_its_end()
+	{
+		var source = new FailingOnceSource(Encrypt(new byte[Segment + 100]), Segment + 1_000);
+		using var decryptor = StreamEncryption.CreateDecryptor(source, Formats.App, _key, []);
+
+		for (var attempt = 0; attempt < 3; attempt++)
+		{
+			Assert.Throws<IOException>(() => decryptor.CopyTo(Stream.Null), $"attempt {attempt}");
+		}
+	}
+
+	[Test]
 	public void Disposing_an_encryptor_twice_ends_the_stream_once()
 	{
 		using var destination = new MemoryStream();
@@ -141,6 +186,22 @@ public class StreamMisuseTests
 		public override void SetLength(long value)
 		{
 			throw new NotSupportedException();
+		}
+	}
+
+	private sealed class FailingOnceSource(byte[] content, int failAt) : MemoryStream(content)
+	{
+		private bool _failed;
+
+		public override int Read(Span<byte> buffer)
+		{
+			if (!_failed && Position + buffer.Length > failAt)
+			{
+				_failed = true;
+				throw new IOException("The device was gone for a moment.");
+			}
+
+			return base.Read(buffer);
 		}
 	}
 }

@@ -12,7 +12,7 @@
 
     <!-- CI overrides this local base version explicitly. -->
     <PropertyGroup Condition="'$(Version)' == ''">
-        <Version>0.1.0-alpha.1</Version>
+        <Version>0.1.0</Version>
     </PropertyGroup>
 
 </Project>

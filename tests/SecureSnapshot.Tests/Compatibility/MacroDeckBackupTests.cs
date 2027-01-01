@@ -7,8 +7,8 @@ using SecureSnapshot.Tests.TestSupport;
 
 namespace SecureSnapshot.Tests.Compatibility;
 
-// Written by the backup code of Macro Deck at commit bc995e765, on a throwaway installation with its own key.
-// The hashes were taken from the files on its disk. They must keep reading unchanged; never regenerate them.
+// Written by the backup code of Macro Deck at commit bc995e765 on a throwaway installation; never regenerate them.
+// The hashes are of the files on its disk, and for the database the one Macro Deck recorded in the backup.
 [TestFixture]
 public class MacroDeckBackupTests
 {

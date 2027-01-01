@@ -58,6 +58,35 @@ public class SnapshotStoreTests
 	}
 
 	[Test]
+	public async Task A_draft_counts_new_content_once_however_many_paths_have_it()
+	{
+		await using (var first = await _store.PrepareSnapshotAsync(new SnapshotRequest
+			{
+				Manifest = new BackupManifest(),
+				Files = [Sources.Of("known.txt", "known")]
+			},
+			_key))
+		{
+			await first.CommitAsync();
+		}
+
+		await using var draft = await _store.PrepareSnapshotAsync(new SnapshotRequest
+			{
+				Manifest = new BackupManifest(),
+				Files =
+				[
+					Sources.Of("known.txt", "known"),
+					Sources.Of("a.txt", "new"),
+					Sources.Of("b.txt", "new"),
+					Sources.Of("empty.txt", "")
+				]
+			},
+			_key);
+
+		Assert.That(draft.NewObjects, Is.EqualTo(2));
+	}
+
+	[Test]
 	public async Task The_same_content_under_two_paths_is_stored_once_and_restores_under_both()
 	{
 		var content = RandomNumberGenerator.GetBytes(30_000);

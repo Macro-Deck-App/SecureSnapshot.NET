@@ -27,7 +27,8 @@ public sealed class SnapshotDraft : IAsyncDisposable
 		List<Item> items,
 		StoreContents contents,
 		Dictionary<string, long> objects,
-		long newBytes)
+		long newBytes,
+		int newObjects)
 	{
 		_owner = owner;
 		_store = store;
@@ -36,6 +37,7 @@ public sealed class SnapshotDraft : IAsyncDisposable
 		_contents = contents;
 		_objects = objects;
 		NewBytes = newBytes;
+		NewObjects = newObjects;
 	}
 
 	/// <summary>
@@ -43,6 +45,12 @@ public sealed class SnapshotDraft : IAsyncDisposable
 	/// commit writes is about this much, less what compression saves.
 	/// </summary>
 	public long NewBytes { get; }
+
+	/// <summary>
+	/// Distinct contents the store does not hold yet. The commit opens one source for each, unless a source
+	/// changed since it was scanned.
+	/// </summary>
+	public int NewObjects { get; }
 
 	/// <summary>
 	/// Plaintext bytes of everything the snapshot refers to.

@@ -44,7 +44,9 @@ bits, so the best known quantum attack on them still needs about 2^128 steps. Th
 
 ## Usage
 
-The package is not published yet. Reference the project, or build the package with `dotnet pack`.
+```bash
+dotnet add package SecureSnapshot.NET --prerelease
+```
 
 ```csharp
 using SecureSnapshot;

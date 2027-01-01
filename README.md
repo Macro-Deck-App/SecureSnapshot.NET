@@ -1,5 +1,7 @@
 # SecureSnapshot.NET
 
+[![NuGet](https://img.shields.io/nuget/v/SecureSnapshot.NET?logo=nuget)](https://www.nuget.org/packages/SecureSnapshot.NET)
+
 A .NET library that lets an application back up its data encrypted. It writes single-file archives and
 incremental, deduplicated snapshots, to a local folder or any other storage you plug in. It has no
 dependencies besides .NET itself and runs on .NET 10 and 11.

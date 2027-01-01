@@ -1,0 +1,54 @@
+name: GitHub Packages
+
+# Copies a version from nuget.org to GitHub Packages, the only registry the repository page lists.
+# The release calls it, and by hand it adds a version that is missing there.
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: A version that is already on nuget.org, for example 0.1.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  # Exact, equal to global.json.
+  DOTNET_VERSION: 11.0.101
+
+jobs:
+  copy:
+    name: Copy to GitHub Packages
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      # nuget.org lists a new version only after its own checks, which can take some minutes.
+      - name: Download from nuget.org
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]+)?$ ]]; then
+            echo "::error::$VERSION is not a version."
+            exit 1
+          fi
+          curl --fail --silent --show-error --location --retry 60 --retry-delay 30 --retry-all-errors \
+            --output package.nupkg \
+            "https://api.nuget.org/v3-flatcontainer/securesnapshot.net/$VERSION/securesnapshot.net.$VERSION.nupkg"
+
+      - name: Push
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >
+          dotnet nuget push package.nupkg --api-key "$GITHUB_TOKEN" --skip-duplicate
+          --source "https://nuget.pkg.github.com/$GITHUB_REPOSITORY_OWNER/index.json"

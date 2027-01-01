@@ -4,6 +4,13 @@ namespace SecureSnapshot.Tests.TestSupport;
 
 internal static class Zip
 {
+	public static List<string> Names(byte[] zip)
+	{
+		using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
+
+		return [.. archive.Entries.Select(entry => entry.FullName)];
+	}
+
 	public static byte[] Read(byte[] zip, string entryName)
 	{
 		using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);

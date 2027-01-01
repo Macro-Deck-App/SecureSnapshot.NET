@@ -30,14 +30,17 @@ public class BackupArchiveTests
 	}
 
 	[Test]
-	public async Task An_archive_restores_every_file_and_the_database_byte_for_byte()
+	public async Task An_archive_restores_every_file_byte_for_byte()
 	{
 		var image = RandomNumberGenerator.GetBytes(300_000);
 		var archive = await Write(new ArchiveWriteRequest
 		{
 			Manifest = new BackupManifest(),
-			Database = Sources.Of("database.db", "sqlite"),
-			Files = [Sources.Of("profiles/main.json", "{}"), Sources.Of("icons/a.png", image)]
+			Files =
+			[
+				Sources.Of("db/main.db", "sqlite"), Sources.Of("profiles/main.json", "{}"),
+				Sources.Of("icons/a.png", image)
+			]
 		});
 
 		await using var content = await Open(archive);
@@ -46,7 +49,7 @@ public class BackupArchiveTests
 
 		await Assert.MultipleAsync(async () =>
 		{
-			Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "db", "database.db")), Is.EqualTo("sqlite"));
+			Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "db", "main.db")), Is.EqualTo("sqlite"));
 			Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "profiles", "main.json")), Is.EqualTo("{}"));
 			Assert.That(await File.ReadAllBytesAsync(Path.Combine(target, "icons", "a.png")), Is.EqualTo(image));
 			Assert.That(content.ContentBytes, Is.EqualTo(6 + 2 + image.Length));
@@ -100,6 +103,26 @@ public class BackupArchiveTests
 			Assert.That(content.Index.Entries.Select(entry => entry.Path), Is.EqualTo(new[] { "a.json" }));
 			Assert.That(content.Index.Skipped.Single().Path, Is.EqualTo("locked.json"));
 		});
+	}
+
+	[Test]
+	public void A_required_file_that_cannot_be_opened_fails_the_backup()
+	{
+		Assert.ThrowsAsync<IOException>(() => Write(new ArchiveWriteRequest
+		{
+			Manifest = new BackupManifest(),
+			Files = [Sources.Of("a.json", "a"), Sources.Unreadable("main.db", true)]
+		}));
+	}
+
+	[Test]
+	public void Two_files_with_one_path_are_refused_when_writing()
+	{
+		Assert.ThrowsAsync<ArgumentException>(() => Write(new ArchiveWriteRequest
+		{
+			Manifest = new BackupManifest(),
+			Files = [Sources.Of("a.json", "a"), Sources.Of("a.json", "b")]
+		}));
 	}
 
 	[Test]

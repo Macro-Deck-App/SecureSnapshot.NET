@@ -1,4 +1,5 @@
 using System.Text;
+using SecureSnapshot.Internal;
 
 namespace SecureSnapshot;
 
@@ -8,52 +9,47 @@ namespace SecureSnapshot;
 /// readable only under the same format, so an application picks one once and never changes it.
 /// </summary>
 /// <remarks>
-/// <see cref="Create"/> derives every label from a single name, which keeps them distinct from each other by
-/// construction. <see cref="MacroDeck"/> is the format Macro Deck writes. The derivation is specified in
-/// docs/format.md, Formats.
+/// Every label is derived from the name, which keeps them distinct from each other by construction. The
+/// derivation is specified in docs/format.md, Formats.
 /// </remarks>
 public sealed class SnapshotFormat : IEquatable<SnapshotFormat>
 {
 	private const int MinNameLength = 4;
 	private const int MaxNameLength = 16;
+	private const int MagicLength = 4;
+	private const int MaxKeyTextPrefixLength = 20;
 
-	private SnapshotFormat(
-		string name,
-		string labelPrefix,
-		string magic,
-		string keyTextPrefix,
-		string snapshotExtension)
+	private readonly SnapshotFormatOptions _options;
+
+	private SnapshotFormat(SnapshotFormatOptions options)
 	{
-		Name = name;
-		KeyTextPrefix = keyTextPrefix;
-		SnapshotExtension = snapshotExtension;
-		Magic = Encoding.ASCII.GetBytes(magic);
-		StreamKekLabel = Label(labelPrefix, "Backup.v1.kek");
-		KeyIdLabel = Label(labelPrefix, "Backup.v1.keyid");
-		ChecksumLabel = Label(labelPrefix, "Backup.v1.checksum");
-		StoreWrapLabel = Label(labelPrefix, "BackupStore.v1.wrap");
-		ContentIdLabel = Label(labelPrefix, "BackupStore.v1.content-id");
-		ObjectLabel = Label(labelPrefix, "BackupStore.v1.object");
-		SnapshotLabel = Label(labelPrefix, "BackupStore.v1.snapshot");
+		_options = options;
+		Magic = Encoding.ASCII.GetBytes(options.StreamMagic!);
+		StreamKekLabel = Label(options.Name, "Backup.v1.kek");
+		KeyIdLabel = Label(options.Name, "Backup.v1.keyid");
+		ChecksumLabel = Label(options.Name, "Backup.v1.checksum");
+		StoreWrapLabel = Label(options.Name, "BackupStore.v1.wrap");
+		ContentIdLabel = Label(options.Name, "BackupStore.v1.content-id");
+		ObjectLabel = Label(options.Name, "BackupStore.v1.object");
+		SnapshotLabel = Label(options.Name, "BackupStore.v1.snapshot");
 	}
 
-	/// <summary>
-	/// The format of Macro Deck's backups, byte for byte. Use it to read or write data Macro Deck shares.
-	/// </summary>
-	public static SnapshotFormat MacroDeck { get; } =
-		new("MacroDeck", "MacroDeck", "MDBK", "MDBK1", ".macroDeckSnapshot");
-
-	public string Name { get; }
+	public string Name => _options.Name;
 
 	/// <summary>
 	/// The prefix of the text <see cref="RecoveryKey.Export"/> produces.
 	/// </summary>
-	public string KeyTextPrefix { get; }
+	public string KeyTextPrefix => _options.KeyTextPrefix!;
 
 	/// <summary>
 	/// The file extension of snapshot files in a store, which is how a store recognizes them when listing.
 	/// </summary>
-	public string SnapshotExtension { get; }
+	public string SnapshotExtension => _options.SnapshotExtension;
+
+	/// <summary>
+	/// The entry the format keeps apart from the others, or null.
+	/// </summary>
+	public SeparateEntry? SeparateEntry => _options.SeparateEntry;
 
 	internal byte[] Magic { get; }
 
@@ -72,54 +68,78 @@ public sealed class SnapshotFormat : IEquatable<SnapshotFormat>
 	internal byte[] SnapshotLabel { get; }
 
 	/// <summary>
-	/// Creates the format of an application. Every label is <c>{name}.Backup.v1.*</c> or
-	/// <c>{name}.BackupStore.v1.*</c>, the stream magic is the first four letters of the name in upper case and
-	/// exported keys start with the name in upper case followed by 1.
+	/// Creates the format of an application from its name, with every other value derived from it.
 	/// </summary>
-	/// <param name="name">
-	/// 4 to 16 ASCII letters and digits, starting with a letter. It is case-sensitive and part of every key
-	/// derivation: a different name, or the same name in a different case, cannot read the data.
-	/// </param>
-	/// <param name="snapshotExtension">A dot followed by ASCII letters, digits, '-' or '_', for example ".snapshot".</param>
-	/// <exception cref="ArgumentException">
-	/// The name or extension is not valid, or the name is Macro Deck's, whose format is <see cref="MacroDeck"/>.
-	/// </exception>
+	/// <param name="name">See <see cref="SnapshotFormatOptions.Name"/>.</param>
+	/// <param name="snapshotExtension">See <see cref="SnapshotFormatOptions.SnapshotExtension"/>.</param>
+	/// <exception cref="ArgumentException">The name or the extension is not valid.</exception>
 	public static SnapshotFormat Create(string name, string snapshotExtension)
 	{
-		ArgumentNullException.ThrowIfNull(name);
-		ArgumentNullException.ThrowIfNull(snapshotExtension);
+		return Create(new SnapshotFormatOptions { Name = name, SnapshotExtension = snapshotExtension });
+	}
 
+	/// <summary>
+	/// Creates a format with chosen constants, to keep reading and writing data that already uses them.
+	/// </summary>
+	/// <exception cref="ArgumentException">One of the values is not valid.</exception>
+	public static SnapshotFormat Create(SnapshotFormatOptions options)
+	{
+		ArgumentNullException.ThrowIfNull(options);
+		ArgumentNullException.ThrowIfNull(options.Name);
+		ArgumentNullException.ThrowIfNull(options.SnapshotExtension);
+
+		var name = options.Name;
 		if (name.Length is < MinNameLength or > MaxNameLength
 			|| !char.IsAsciiLetter(name[0])
 			|| !name.All(char.IsAsciiLetterOrDigit))
 		{
 			throw new ArgumentException(
 				$"A format name is {MinNameLength} to {MaxNameLength} ASCII letters and digits, starting with a letter.",
-				nameof(name));
+				nameof(options));
 		}
 
-		// Same labels as Macro Deck's format but another magic and key prefix: a near-copy nobody wants.
-		if (name.Equals(MacroDeck.Name, StringComparison.OrdinalIgnoreCase))
-		{
-			throw new ArgumentException("Use SnapshotFormat.MacroDeck for Macro Deck's format.", nameof(name));
-		}
-
-		if (snapshotExtension is not ['.', _, ..]
-			|| !IsExtensionText(snapshotExtension.AsSpan(1)))
+		if (options.SnapshotExtension is not ['.', _, ..]
+			|| !IsExtensionText(options.SnapshotExtension.AsSpan(1)))
 		{
 			throw new ArgumentException("A snapshot extension is a dot followed by letters, digits, '-' or '_'.",
-				nameof(snapshotExtension));
+				nameof(options));
 		}
 
 		var upper = name.ToUpperInvariant();
+		var complete = options with
+		{
+			StreamMagic = options.StreamMagic ?? upper[..MagicLength],
+			KeyTextPrefix = options.KeyTextPrefix ?? upper + "1"
+		};
 
-		return new SnapshotFormat(name, name, upper[..4], upper + "1", snapshotExtension);
+		if (complete.StreamMagic.Length != MagicLength || !complete.StreamMagic.All(char.IsAsciiLetterOrDigit))
+		{
+			throw new ArgumentException($"A stream magic is {MagicLength} ASCII letters or digits.", nameof(options));
+		}
+
+		if (complete.KeyTextPrefix.Length is 0 or > MaxKeyTextPrefixLength
+			|| !complete.KeyTextPrefix.All(ch => char.IsAsciiLetterUpper(ch) || char.IsAsciiDigit(ch)))
+		{
+			throw new ArgumentException(
+				$"A key text prefix is 1 to {MaxKeyTextPrefixLength} upper case ASCII letters and digits.",
+				nameof(options));
+		}
+
+		if (complete.SeparateEntry is { } separate)
+		{
+			EnsureValid(separate);
+		}
+
+		return new SnapshotFormat(complete);
 	}
 
 	public bool Equals(SnapshotFormat? other)
 	{
 		return other is not null
 			&& Name == other.Name
+			&& Magic.AsSpan().SequenceEqual(other.Magic)
+			&& KeyTextPrefix == other.KeyTextPrefix
+			&& SeparateEntry == other.SeparateEntry
 			&& string.Equals(SnapshotExtension, other.SnapshotExtension, StringComparison.OrdinalIgnoreCase);
 	}
 
@@ -141,6 +161,26 @@ public sealed class SnapshotFormat : IEquatable<SnapshotFormat>
 	private static byte[] Label(string prefix, string suffix)
 	{
 		return Encoding.ASCII.GetBytes($"{prefix}.{suffix}");
+	}
+
+	// The names an archive and an index already use, so the entry cannot take the place of one of them.
+	private static void EnsureValid(SeparateEntry entry)
+	{
+		if (!SafePaths.IsSafeEntryPath(entry.Path)
+			|| entry.Path is Container.ManifestEntry or Container.ContentIndexEntry
+			|| entry.Path.StartsWith(Container.FilesPrefix, StringComparison.OrdinalIgnoreCase))
+		{
+			throw new ArgumentException($"'{entry.Path}' cannot be the path of a separate entry.", nameof(entry));
+		}
+
+		if (string.IsNullOrEmpty(entry.IndexProperty)
+			|| !entry.IndexProperty.All(char.IsAsciiLetterOrDigit)
+			|| entry.IndexProperty.Equals(nameof(ContentIndex.Entries), StringComparison.OrdinalIgnoreCase)
+			|| entry.IndexProperty.Equals(nameof(ContentIndex.Skipped), StringComparison.OrdinalIgnoreCase))
+		{
+			throw new ArgumentException($"'{entry.IndexProperty}' cannot be the index property of a separate entry.",
+				nameof(entry));
+		}
 	}
 
 	private static bool IsExtensionText(ReadOnlySpan<char> value)

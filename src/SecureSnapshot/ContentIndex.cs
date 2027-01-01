@@ -10,17 +10,9 @@ namespace SecureSnapshot;
 public sealed class ContentIndex
 {
 	/// <summary>
-	/// Where <see cref="Database"/> is kept inside an archive and restored to by <see cref="BackupContent.ExtractAsync"/>.
+	/// Every entry of the backup, the format's <see cref="SnapshotFormat.SeparateEntry"/> included.
 	/// </summary>
-	public const string DatabasePath = "db/database.db";
-
 	public List<ContentEntry> Entries { get; set; } = [];
-
-	/// <summary>
-	/// An optional entry kept apart from <see cref="Entries"/>. Macro Deck stores its database there; the
-	/// format keeps the slot so its backups stay readable. It is stored, verified and restored like any entry.
-	/// </summary>
-	public ContentEntry? Database { get; set; }
 
 	/// <summary>
 	/// Sources that could not be opened while the backup was made. The backup is complete apart from them.

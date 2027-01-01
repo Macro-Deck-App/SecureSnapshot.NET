@@ -2,13 +2,13 @@ namespace SecureSnapshot;
 
 /// <summary>
 /// Bounds applied to everything read, because a backup opened with someone else's key is input like any
-/// other. The defaults are those Macro Deck applies; writers refuse what a reader with them would refuse.
+/// other. Writers refuse what a reader with them would refuse.
 /// </summary>
 public sealed record SnapshotLimits
 {
 	public static SnapshotLimits Default { get; } = new();
 
-	public int MaxEntries { get; init; } = 200_000 - 3;
+	public int MaxEntries { get; init; } = 200_000;
 
 	public long MaxEntryBytes { get; init; } = 2L << 30;
 

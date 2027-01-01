@@ -98,7 +98,7 @@ public sealed class SnapshotStore : IDisposable
 	/// <exception cref="SecureSnapshotException">
 	/// <see cref="SecureSnapshotError.TooLarge"/> when an entry or the index exceeds the limits.
 	/// </exception>
-	/// <exception cref="IOException">The database source could not be opened, or the storage failed.</exception>
+	/// <exception cref="IOException">A required source could not be opened, or the storage failed.</exception>
 	public async Task<SnapshotDraft> PrepareSnapshotAsync(
 		SnapshotRequest request,
 		RecoveryKey key,
@@ -107,7 +107,7 @@ public sealed class SnapshotStore : IDisposable
 	{
 		ArgumentNullException.ThrowIfNull(request);
 		EnsureFormat(key);
-		EnsureDistinctPaths(request);
+		SnapshotSource.EnsureDistinctPaths(request.Files, nameof(request));
 
 		await _gate.WaitAsync(cancellationToken);
 		OpenStore? store = null;
@@ -116,14 +116,7 @@ public sealed class SnapshotStore : IDisposable
 			store = await OpenActive(key, cancellationToken);
 			var contents = await ReadContents(store, cancellationToken);
 			var objects = await ListObjects(store, cancellationToken);
-			var items = new List<SnapshotDraft.Item>(request.Files.Count + 1);
-			if (request.Database is { } database)
-			{
-				items.Add(new SnapshotDraft.Item(database, true, true));
-			}
-
-			items.AddRange(request.Files.Select(file
-				=> new SnapshotDraft.Item(file, false, EntryCompression.ShouldCompress(file.Path))));
+			var items = request.Files.Select(file => new SnapshotDraft.Item(file)).ToList();
 
 			var newContent = new HashSet<string>(StringComparer.Ordinal);
 			var newBytes = 0L;
@@ -288,7 +281,7 @@ public sealed class SnapshotStore : IDisposable
 					}
 				}
 
-				var entries = AllEntries(index)
+				var entries = index.Entries
 					.Where(entry => damaged.Contains(entry.ContentId!))
 					.ToList();
 
@@ -649,7 +642,7 @@ public sealed class SnapshotStore : IDisposable
 
 			contents.Snapshots.Add(new IndexedSnapshot(file.StorageId, manifest, index));
 
-			foreach (var entry in AllEntries(index))
+			foreach (var entry in index.Entries)
 			{
 				contents.Live.Add(entry.ContentId!);
 				if (entry.StoredLength is { } storedLength)
@@ -695,7 +688,10 @@ public sealed class SnapshotStore : IDisposable
 		try
 		{
 			using var inner = new ZipArchive(payload, ZipArchiveMode.Read, true);
-			index = await Container.ReadIndex(inner, Options.Limits.MaxContentIndexBytes, cancellationToken);
+			index = await Container.ReadIndex(inner,
+				store.Keys.Format,
+				Options.Limits.MaxContentIndexBytes,
+				cancellationToken);
 		}
 		catch (InvalidDataException e)
 		{
@@ -703,7 +699,7 @@ public sealed class SnapshotStore : IDisposable
 		}
 
 		// Content ids name storage objects, so one that is not a content id could address anything else.
-		if (AllEntries(index).Any(entry => !ObjectCodec.IsContentId(entry.ContentId) || entry.StoredLength < 0))
+		if (index.Entries.Any(entry => !ObjectCodec.IsContentId(entry.ContentId) || entry.StoredLength < 0))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 				"The snapshot refers to content in a way it cannot have written.");
@@ -810,7 +806,7 @@ public sealed class SnapshotStore : IDisposable
 		{
 			return await item.Source.Open(cancellationToken);
 		}
-		catch (Exception e) when (!item.IsDatabase && e is IOException or UnauthorizedAccessException)
+		catch (Exception e) when (!item.Source.IsRequired && e is IOException or UnauthorizedAccessException)
 		{
 			item.Skipped = true;
 
@@ -831,27 +827,10 @@ public sealed class SnapshotStore : IDisposable
 		}
 	}
 
-	private static void EnsureDistinctPaths(SnapshotRequest request)
-	{
-		var seen = new HashSet<string>(StringComparer.Ordinal) { ContentIndex.DatabasePath };
-		foreach (var file in request.Files)
-		{
-			if (!seen.Add(file.Path))
-			{
-				throw new ArgumentException($"'{file.Path}' is listed more than once.", nameof(request));
-			}
-		}
-	}
-
-	internal static IEnumerable<ContentEntry> AllEntries(ContentIndex index)
-	{
-		return index.Database is null ? index.Entries : index.Entries.Append(index.Database);
-	}
-
 	private static Dictionary<string, long> ContentOf(ContentIndex index)
 	{
 		var contents = new Dictionary<string, long>(StringComparer.Ordinal);
-		foreach (var entry in AllEntries(index))
+		foreach (var entry in index.Entries)
 		{
 			contents[entry.ContentId!] = entry.Size;
 		}

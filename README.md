@@ -1,48 +1,46 @@
 # SecureSnapshot.NET
 
-An embeddable .NET library for encrypted backups of an application's data. It writes single-file encrypted
-archives and incremental, deduplicated snapshots into a store on any storage, and reads them back with
-integrity checks on everything.
+A .NET library that lets an application back up its data encrypted. It writes single-file archives and
+incremental, deduplicated snapshots, to a local folder or any other storage you plug in. It has no
+dependencies besides .NET itself and runs on .NET 10 and 11.
 
-It is the backup engine of [Macro Deck](https://github.com/Macro-Deck-App/Macro-Deck), taken out of it so
-other applications can use it. It reads backups Macro Deck has written.
-
-Currently it is an alpha. The on-disk format is stable. The API may still change before 1.0.
+Currently it is an alpha. The on-disk format is stable, the API may still change before 1.0.
 
 ## What it does
 
-- **Archives.** One file holding a complete backup, encrypted under a recovery key. Good for an export the
-  user moves somewhere by hand.
-- **Snapshot stores.** Incremental backups on a storage you plug in. A file is stored once per store, however
-  many snapshots contain it, so a new snapshot costs about as much space as what changed.
-- **Recovery keys.** 256-bit random keys, a short id that tells which key a backup needs, and a text form the
-  user can write down and type back in.
-- **Verification, retention and garbage collection.** Check that a snapshot can still be restored, keep the
-  latest snapshots, and remove content nothing refers to anymore.
-- **Storage providers.** A local folder is built in. Anything else (a network share, a cloud bucket)
-  implements `IStorageProvider`, and only ever sees encrypted data.
+- Archives: one encrypted file with a complete backup, for an export the user moves around by hand
+- Snapshot stores: incremental backups. A file is stored once per store, no matter how many snapshots contain
+  it, so a new snapshot only needs space for what changed
+- Recovery keys: random 256-bit keys with a text form the user can write down and type back in, and an id that
+  tells which key a backup needs
+- Verification, retention and garbage collection
+- Storage providers: a local folder is built in, anything else implements `IStorageProvider` and only sees
+  encrypted data
 
-It does not schedule backups, decide what to back up, keep the recovery key or restore an application's
-state. Those stay with the application.
+Your application decides when to back up and what, keeps the recovery key, and puts restored files back in
+place. Only file contents and paths are backed up. Timestamps, permissions, symbolic links and empty folders
+are not.
 
 ## How incremental snapshots work
 
-Each recovery key has its own store, with a random store key wrapped under the recovery key. When a snapshot
-is made, every file is hashed with a key derived from the store key. Content the store already holds is not
-written again. New content is encrypted into an object named by that keyed hash. The snapshot itself is a
-small encrypted index that records, for every path, which object holds its content.
+Each recovery key has its own store with a random store key, which is wrapped under the recovery key. Every
+file is hashed with a key derived from the store key. New content is encrypted into an object named by that
+hash, content the store already has is not written again. The snapshot itself is a small encrypted index that
+says which object holds the content of which path.
 
-New objects are written and read back first. The snapshot file is written last. A snapshot that stops
-halfway leaves no snapshot behind, and the objects it already wrote are never trusted by a later one.
-Garbage collection removes objects only when every snapshot of the store could be read, so it never removes
-something a damaged snapshot might still need.
+The objects are written and read back first, the snapshot file comes last. If a backup stops halfway, there is
+no snapshot, and a later one does not trust the objects it left behind. Garbage collection only removes objects
+when it could read every snapshot of the store.
 
 ## Cryptography
 
-AES-256-GCM in a segmented streaming construction for all data, HKDF-SHA256 for key derivation and
-separation, HMAC-SHA256 for content ids. Every stream gets its own random data key. Everything uses the .NET
-cryptography APIs. The library implements no primitive itself. The full construction is in
-[docs/format.md](docs/format.md).
+AES-256-GCM in segments for all data, HKDF-SHA256 for key derivation and HMAC-SHA256 for content ids. Every
+stream gets its own random data key. All of it comes from the .NET cryptography APIs, the library implements no
+primitive itself. [docs/format.md](docs/format.md) has the full construction.
+
+There is no public-key cryptography in it, which is the part a quantum computer would break. All keys have 256
+bits, so the best known quantum attack on them still needs about 2^128 steps. The
+[threat model](docs/threat-model.md#quantum-computers) says what that covers and what it does not.
 
 ## Usage
 
@@ -90,31 +88,37 @@ await store.CollectGarbageAsync(key);
 ```
 
 `BackupArchive` writes and opens single-file archives with the same sources and the same `BackupContent` to
-read from. A key the user types back in is read with `RecoveryKey.TryParse`, given the same format. Failures that come from the data
-are a `SecureSnapshotException` whose `Error` says what happened: a wrong key, damaged or truncated data, an
-unsupported version, content over a limit, or an unsafe path.
+read from. `RecoveryKey.TryParse` reads a key the user typed in. When something is wrong with the data, you get a
+`SecureSnapshotException` whose `Error` says what: a wrong key, damaged or truncated data, an unsupported
+version, content over a limit, or an unsafe path.
 
-The manifest is stored in plaintext so a backup can be listed without its key. Put the application's own
-fields there only if the storage may see them. Fields added to the index or to entries are encrypted.
+The manifest is stored in plaintext so a backup can be listed without its key. Only put fields there the
+storage may see. Fields you add to the index or to entries are encrypted.
+
+### Existing data
+
+`SnapshotFormat.Create` derives every constant of the format from the name. If your application already has data
+in this format with other constants, pass them with `SnapshotFormatOptions`:
+
+```csharp
+var format = SnapshotFormat.Create(new SnapshotFormatOptions
+{
+    Name = "MyApp",
+    SnapshotExtension = ".snapshot",
+    StreamMagic = "MYAP",
+    KeyTextPrefix = "MYAPP1",
+    SeparateEntry = new SeparateEntry("data/main.db", "main")
+});
+```
 
 ## Security model and limitations
 
-The storage is trusted with availability only. It can't read the backups or change them without that being
-detected, but it can delete them, withhold them or hand back an older snapshot, and it sees the number and
-size of objects and when they are written. Backups made with someone else's key are checked like any other
-input before anything is written to disk. Content read from an entry is verified once the stream reaches its
-recorded length, so don't act on an entry before reading it to the end.
+The storage can't read the backups, and changes to them are detected. It can still delete them, withhold them or
+hand back an older snapshot, and it sees the number and size of objects and when they are written. An entry is
+verified once its stream was read to the end, so don't act on its content before that.
 
 Read [docs/threat-model.md](docs/threat-model.md) before relying on it. The library has not been
 independently audited.
-
-## Compatibility with Macro Deck
-
-The format is the one Macro Deck 3 uses. Macro Deck's own labels, key prefix and snapshot extension are
-`SnapshotFormat.MacroDeck`, which reads and writes Macro Deck's backups byte for byte. Other applications
-create their own format, which keeps their backups and keys apart from Macro Deck's
-([docs/format.md](docs/format.md#formats)). Archives and stores written by Macro Deck are read by the tests, and the library's output
-was read back by Macro Deck's own code when the fixtures were made.
 
 ## Security issues
 

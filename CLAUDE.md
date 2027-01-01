@@ -1,7 +1,8 @@
 # Claude Code guidance
 
 SecureSnapshot.NET is an embeddable .NET library for encrypted, incremental and deduplicated snapshot
-backups. It was extracted from the backup infrastructure of Macro Deck and must not depend on it.
+backups. It is standalone: nothing in the code, the tests or the documentation refers to an application that
+uses it, and whatever such an application needs differently is passed in through the public API.
 
 ## Workflow
 
@@ -14,9 +15,9 @@ sentences of at most 50 characters, without a body, a trailing period or backtic
 Two surfaces are commitments, and a fix that needs to break either stops and asks first:
 
 - **The on-disk format** in [docs/format.md](docs/format.md): archives, store documents, objects,
-  snapshots and the recovery key encoding. Data written by any released version, and by Macro Deck since
-  the content store shipped, must stay readable. A new format version is added beside the old one, never
-  in place of it, and a reader never falls back to a weaker version than the data names.
+  snapshots and the recovery key encoding. Data written by any released version must stay readable, and so
+  must data with the constants of any valid `SnapshotFormatOptions`. A new format version is added beside the
+  old one, never in place of it, and a reader never falls back to a weaker version than the data names.
 - **The public API** of the `SecureSnapshot` package, source and binary, once 1.0 is released. Until then
   a breaking change is allowed but called out in the release notes.
 

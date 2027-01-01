@@ -1,10 +1,8 @@
 # On-disk format
 
-This is the format SecureSnapshot.NET reads and writes. It is the format Macro Deck 3 uses for its backups,
-with the application-specific values made a choice of the application (see [Formats](#formats)). Data
-written by Macro Deck since its content store shipped is readable with the Macro Deck format. The
-compatibility fixtures in `tests/SecureSnapshot.Tests/Fixtures/MacroDeck` were written by Macro Deck's own
-code and are read by the tests.
+This is the format SecureSnapshot.NET reads and writes. The application chooses a few constants of it (see
+[Formats](#formats)). The fixtures in `tests/SecureSnapshot.Tests/Fixtures` were written by an earlier version
+and have to stay readable.
 
 Notation: `||` is concatenation, `HKDF(ikm, salt, info, L)` is HKDF-SHA256 (RFC 5869) with output length `L`
 bytes (an empty salt means no salt), `AES-GCM` is AES-256-GCM with a 12-byte nonce and a 16-byte tag. Labels
@@ -17,20 +15,21 @@ the application picks once. Data written under one format is readable only under
 label below is written with the format's `<name>`, the magic as `<magic>` and the key prefix as
 `<key prefix>`.
 
-| | Macro Deck | Created from `name` |
+| | Allowed | Default |
 | --- | --- | --- |
-| `<name>` | `MacroDeck` | `name` |
-| `<magic>` | `MDBK` | first 4 characters of `name`, upper case |
-| `<key prefix>` | `MDBK1` | `name` in upper case, then `1` |
-| Snapshot extension | `.macroDeckSnapshot` | chosen by the application |
+| `<name>` | 4 to 16 ASCII letters and digits, starting with a letter | none |
+| `<magic>` | 4 ASCII letters and digits | first 4 characters of `<name>`, upper case |
+| `<key prefix>` | 1 to 20 upper case ASCII letters and digits | `<name>` in upper case, then `1` |
+| Snapshot extension | a dot, then ASCII letters, digits, `-` or `_` | none |
+| Separate entry | a path and the name of an index property | none |
 
-A created name is 4 to 16 ASCII letters and digits starting with a letter, and is case-sensitive in the
-labels. `MacroDeck` in any case is refused, because it would give Macro Deck's labels with another magic and
-key prefix. A snapshot extension is a dot followed by ASCII letters, digits, `-` or `_`.
+The name is case-sensitive in the labels. Every label is `<name>.` followed by a fixed suffix that differs per
+purpose, and the name has no dot, so two labels of one format never coincide.
 
-Every label is `<name>.` followed by a fixed suffix that differs per purpose, and the name has no dot, so two
-labels of one format never coincide. The Macro Deck format keeps its values because the data Macro Deck has
-written depends on them.
+A format can name one **separate entry**. The entry with that path is recorded in its own property of the
+[content index](#content-index) and not in `entries`, and an [archive](#archive) stores it under its path and not
+below `files/`. The path cannot be `manifest.json`, `content.json` or start with `files/`, and the property cannot
+be `entries` or `skipped`.
 
 ## Recovery key
 
@@ -107,9 +106,7 @@ manifest bytes are the associated data of the key wrap, any change to them makes
 }
 ```
 
-Other top-level properties are the application's own and are kept as they are. Macro Deck writes
-`macroDeckVersion`, `trigger`, `installationId`, `note`, `hostPlatform`, `databaseSchemaVersion`,
-`components` and `contentBytes` there. They are plaintext.
+Other top-level properties are the application's own and are kept as they are. They are plaintext.
 
 A reader refuses a `formatVersion` other than 1 and an `encryption` block other than the one above, before
 using any key. It compares `recoveryKeyId` with the id of the key it was given and reports a different key
@@ -125,28 +122,26 @@ The content index lists what a backup holds.
   "entries": [
     { "path": "profiles/main.json", "size": 24, "sha256": "…", "contentId": null, "storedLength": null }
   ],
-  "database": { "path": "db/database.db", "size": 50000, "sha256": "…" },
   "skipped": [ { "path": "plugins/locked.dll", "reason": "unreadable" } ]
 }
 ```
 
-`database` is optional and is an entry like any other, kept apart because Macro Deck stores its database
-there. Archive entries carry `sha256`, the hex SHA-256 of the content. Store entries carry `contentId` and
-`storedLength` instead. Unknown properties on the index and on entries are the application's and are kept.
+Archive entries carry `sha256`, the hex SHA-256 of the content. Store entries carry `contentId` and
+`storedLength` instead. The separate entry of the format, when the backup has it, is an object like the ones in
+`entries` in the property the format names. Any other property on the index and on entries is the application's
+and is kept.
 
 Every path is checked before anything is read: it must be relative, use `/`, contain no empty, `.` or `..`
-segment, no backslash, no NUL and no drive, and on Windows no `:`. Paths must be unique, the database
-included. Sizes must not be negative or exceed the entry limit. An index that breaks any of this is refused
+segment, no backslash, no NUL and no drive, and on Windows no `:`. Paths must be unique, the separate
+entry included. Sizes must not be negative or exceed the entry limit. An index that breaks any of this is refused
 as a whole.
 
 ## Archive
 
-An archive (`.macroDeckBackup` in Macro Deck) is a container whose payload, encrypted under the recovery key,
-is a ZIP file with:
+An archive is a container whose payload, encrypted under the recovery key, is a ZIP file with:
 
 - `manifest.json`: a copy of the manifest,
-- `db/database.db`: the database, when there is one,
-- `files/<path>`: one entry per index entry,
+- `files/<path>`: one entry per index entry, except the separate entry, which is stored under its path alone,
 - `content.json`: the content index, written last.
 
 A reader decrypts and authenticates the whole payload before it reads any of it, and checks each entry's
@@ -164,8 +159,7 @@ store/<storeId>/snapshots/<yyyyMMddTHHmmssZ>-<backupId>.<extension>
 ```
 
 `storeId` and `backupId` are GUIDs as 32 lowercase hex characters. The snapshot extension is the format's.
-Readers recognize snapshots by the extension and do not
-parse the rest of the name.
+Readers recognize snapshots by the extension and do not parse the rest of the name.
 
 ### Store document
 
@@ -175,7 +169,7 @@ identical copy written first, so an interrupted write never leaves a store witho
 ```json
 {
   "version": 1,
-  "storeId": "19423c45-4734-4d64-b322-bdf0a5bc017b",
+  "storeId": "7f0c2a7e-52f4-4c0e-9a52-0f6d3f1f5b11",
   "recoveryKeyId": "…",
   "createdAt": "…",
   "salt": "<base64, 16 bytes>",
@@ -251,11 +245,11 @@ that refer to it are reported as affected. A storage that cannot be read deletes
 ## Limits
 
 Readers bound everything they read, because a backup opened with someone else's key is untrusted input. The
-defaults, which Macro Deck uses too:
+defaults:
 
 | Limit | Default |
 | --- | --- |
-| Entries in an index | 199,997 |
+| Entries in an index | 200,000 |
 | One entry | 2 GiB |
 | Archive payload, and the plaintext it decrypts to | 32 GiB |
 | Content index | 64 MiB |

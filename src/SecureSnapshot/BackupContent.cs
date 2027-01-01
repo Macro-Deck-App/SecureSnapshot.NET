@@ -17,24 +17,24 @@ public abstract class BackupContent : IAsyncDisposable
 	{
 		Manifest = manifest;
 		Index = index;
-		_entries = new HashSet<ContentEntry>(SnapshotEntries(index), ReferenceEqualityComparer.Instance);
+		_entries = new HashSet<ContentEntry>(index.Entries, ReferenceEqualityComparer.Instance);
 	}
 
 	public BackupManifest Manifest { get; }
 
 	public ContentIndex Index { get; }
 
-	public long ContentBytes => Index.Entries.Sum(entry => entry.Size) + (Index.Database?.Size ?? 0);
+	public long ContentBytes => Index.Entries.Sum(entry => entry.Size);
 
 	/// <summary>
-	/// Opens one entry of <see cref="ContentIndex.Entries"/>, or <see cref="ContentIndex.Database"/>.
+	/// Opens one entry of <see cref="ContentIndex.Entries"/>.
 	/// </summary>
 	public abstract Task<Stream> OpenEntryAsync(ContentEntry entry, CancellationToken cancellationToken = default);
 
 	/// <summary>
-	/// Writes every entry to <paramref name="directory"/> under its path, and the database to
-	/// <see cref="ContentIndex.DatabasePath"/>. The directory must not exist or be empty: files are created,
-	/// never overwritten, so a symbolic link placed there beforehand cannot redirect a write.
+	/// Writes every entry to <paramref name="directory"/> under its path. The directory must not exist or be
+	/// empty: files are created, never overwritten, so a symbolic link placed there beforehand cannot redirect
+	/// a write.
 	/// </summary>
 	public async Task ExtractAsync(
 		string directory,
@@ -48,14 +48,9 @@ public abstract class BackupContent : IAsyncDisposable
 
 		Directory.CreateDirectory(directory);
 
-		if (Index.Database is { } database)
-		{
-			await Extract(directory, ContentIndex.DatabasePath, database, bytesWritten, cancellationToken);
-		}
-
 		foreach (var entry in Index.Entries)
 		{
-			await Extract(directory, entry.Path, entry, bytesWritten, cancellationToken);
+			await Extract(directory, entry, bytesWritten, cancellationToken);
 		}
 	}
 
@@ -64,11 +59,6 @@ public abstract class BackupContent : IAsyncDisposable
 	private protected bool Contains(ContentEntry entry)
 	{
 		return _entries.Contains(entry);
-	}
-
-	private static IEnumerable<ContentEntry> SnapshotEntries(ContentIndex index)
-	{
-		return index.Database is null ? index.Entries : index.Entries.Append(index.Database);
 	}
 
 	// Applied to every index before it is handed out: the index is input written by whoever held the key.
@@ -82,7 +72,7 @@ public abstract class BackupContent : IAsyncDisposable
 		var seen = new HashSet<string>(StringComparer.Ordinal);
 		var total = 0L;
 
-		foreach (var entry in SnapshotEntries(index))
+		foreach (var entry in index.Entries)
 		{
 			if (!SafePaths.IsSafeEntryPath(entry.Path) || !seen.Add(entry.Path))
 			{
@@ -106,14 +96,13 @@ public abstract class BackupContent : IAsyncDisposable
 
 	private async Task Extract(
 		string directory,
-		string path,
 		ContentEntry entry,
 		IProgress<long>? bytesWritten,
 		CancellationToken cancellationToken)
 	{
-		var target = SafePaths.ResolveInside(directory, path)
+		var target = SafePaths.ResolveInside(directory, entry.Path)
 			?? throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
-				$"The backup entry '{path}' cannot be restored safely.");
+				$"The backup entry '{entry.Path}' cannot be restored safely.");
 		Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
 		await using var source = await OpenEntryAsync(entry, cancellationToken);

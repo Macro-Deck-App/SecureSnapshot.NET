@@ -24,6 +24,4 @@ Please include enough to reproduce and assess the issue:
 A report that something listed there as not prevented can be done is still welcome if it shows a worse
 consequence than described.
 
-Issues in Macro Deck itself go to Macro Deck's own security policy, unless the cause is in this library.
-
 Please allow reasonable time to investigate and release a fix before disclosing the issue publicly.

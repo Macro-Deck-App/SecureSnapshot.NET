@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace SecureSnapshot.Tests.TestSupport;
 
@@ -9,8 +10,6 @@ internal static class SpecStream
 {
 	public const int HeaderBytes = 4 + 1 + 16 + 12 + 32 + 16 + 7 + 1;
 	public const int TagBytes = 16;
-
-	private static readonly byte[] _kekLabel = "MacroDeck.Backup.v1.kek"u8.ToArray();
 
 	public static byte[] Encrypt(
 		byte[] key,
@@ -23,14 +22,14 @@ internal static class SpecStream
 		int chunkSizeLog2)
 	{
 		var header = new byte[HeaderBytes];
-		"MDBK"u8.CopyTo(header);
+		"TEST"u8.CopyTo(header);
 		header[4] = 1;
 		salt.CopyTo(header, 5);
 		wrapNonce.CopyTo(header, 21);
 		noncePrefix.CopyTo(header, 81);
 		header[88] = (byte)chunkSizeLog2;
 
-		var kek = HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32, salt, _kekLabel);
+		var kek = HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32, salt, KekLabel("TestApp"));
 		using (var wrap = new AesGcm(kek, TagBytes))
 		{
 			wrap.Encrypt(wrapNonce, dataKey, header.AsSpan(33, 32), header.AsSpan(65, 16), associatedData);
@@ -57,12 +56,21 @@ internal static class SpecStream
 		return output.ToArray();
 	}
 
-	public static byte[] Decrypt(byte[] key, byte[] associatedData, byte[] stream)
+	public static byte[] Decrypt(
+		byte[] key,
+		byte[] associatedData,
+		byte[] stream,
+		string formatName = "TestApp",
+		string magic = "TEST")
 	{
 		var header = stream.AsSpan(0, HeaderBytes);
-		Assert.That(header[..4].SequenceEqual("MDBK"u8) && header[4] == 1, Is.True, "header");
+		Assert.That(header[..4].SequenceEqual(Encoding.ASCII.GetBytes(magic)) && header[4] == 1, Is.True, "header");
 
-		var kek = HKDF.DeriveKey(HashAlgorithmName.SHA256, key, 32, header.Slice(5, 16).ToArray(), _kekLabel);
+		var kek = HKDF.DeriveKey(HashAlgorithmName.SHA256,
+			key,
+			32,
+			header.Slice(5, 16).ToArray(),
+			KekLabel(formatName));
 		var dataKey = new byte[32];
 		using (var wrap = new AesGcm(kek, TagBytes))
 		{
@@ -94,6 +102,11 @@ internal static class SpecStream
 
 			body = body[block..];
 		}
+	}
+
+	private static byte[] KekLabel(string formatName)
+	{
+		return Encoding.ASCII.GetBytes($"{formatName}.Backup.v1.kek");
 	}
 
 	private static byte[] Nonce(byte[] prefix, uint segment, bool isFinal)

@@ -18,14 +18,15 @@ public static class SafePaths
 			return false;
 		}
 
-		var segments = path.Split('/');
-		if (segments[0].Length >= 2 && segments[0][1] == ':' && char.IsAsciiLetter(segments[0][0]))
+		if (path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]))
 		{
 			return false;
 		}
 
-		foreach (var segment in segments)
+		var characters = path.AsSpan();
+		foreach (var range in characters.Split('/'))
 		{
+			var segment = characters[range];
 			if (segment is "" or "." or ".." || OperatingSystem.IsWindows() && segment.Contains(':'))
 			{
 				return false;
@@ -54,20 +55,40 @@ public static class SafePaths
 		return string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal) ? path : null;
 	}
 
-	// The first path that is also a folder of another one. No directory can hold both.
-	internal static string? FindFolderConflict(HashSet<string> paths)
+	// A path that is also a folder of another one. No directory can hold both. Sorted with the separator
+	// first, whatever is inside a path follows it directly, so the cost does not grow with the nesting.
+	internal static string? FindFolderConflict(IEnumerable<string> paths)
 	{
-		foreach (var path in paths)
+		var sorted = paths.ToArray();
+		Array.Sort(sorted, CompareSeparatorFirst);
+
+		for (var i = 1; i < sorted.Length; i++)
 		{
-			for (var end = path.LastIndexOf('/'); end > 0; end = path.LastIndexOf('/', end - 1))
+			var folder = sorted[i - 1];
+			if (sorted[i].Length > folder.Length
+				&& sorted[i][folder.Length] == '/'
+				&& sorted[i].StartsWith(folder, StringComparison.Ordinal))
 			{
-				if (paths.Contains(path[..end]))
-				{
-					return path[..end];
-				}
+				return folder;
 			}
 		}
 
 		return null;
+	}
+
+	private static int CompareSeparatorFirst(string left, string right)
+	{
+		var common = left.AsSpan().CommonPrefixLength(right);
+		if (common == left.Length || common == right.Length)
+		{
+			return left.Length.CompareTo(right.Length);
+		}
+
+		return Rank(left[common]).CompareTo(Rank(right[common]));
+	}
+
+	private static int Rank(char character)
+	{
+		return character == '/' ? -1 : character;
 	}
 }

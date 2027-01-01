@@ -257,7 +257,7 @@ defaults:
 | Archive payload, and the plaintext it decrypts to | 32 GiB |
 | Content of one snapshot in a store | none, set by the application |
 | Content index | 64 MiB |
-| JSON values in an index | 12 per allowed entry, and 4096 more |
+| JSON values in an index | 3,000,000 |
 | Manifest | 256 KiB |
 | Manifests in one listing of a storage | 32 MiB |
 | Store document | 64 KiB |
@@ -266,9 +266,10 @@ The values of an index and the entries of a ZIP file are counted on the raw byte
 them, and what a ZIP file declares about itself is not used for that. A payload may hold as many files as an index
 may list, a snapshot file only its index.
 
-A writer with the same limits refuses what a reader would refuse. It also refuses a manifest or index that would read back with other values than it was
-written with, for example because an application's own property has the name of one above. An archive that was
-not finished has no final segment in its payload and fails authentication.
+A writer with the same limits refuses what a reader would refuse. It also refuses a manifest or index that would
+read back with other values than it was written with, for example because an application's own property has the
+name of one above. An archive that was not finished has no final segment in its payload and fails
+authentication.
 
 ## Versions
 

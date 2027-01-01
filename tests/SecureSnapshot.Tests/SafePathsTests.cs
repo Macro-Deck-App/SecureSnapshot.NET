@@ -46,6 +46,33 @@ public class SafePathsTests
 		Assert.That(resolved, OperatingSystem.IsWindows() ? Is.Null : Does.EndWith(path));
 	}
 
+	[TestCase("a", "a/b", "a")]
+	[TestCase("a/b", "a/b/c/d", "a/b")]
+	[TestCase("a", "a/b", "a", "a!", "a b", "a-b/c")]
+	public void A_file_that_is_also_a_folder_is_found(string conflict, params string[] paths)
+	{
+		Assert.That(SafePaths.FindFolderConflict([conflict, .. paths]), Is.EqualTo(conflict));
+	}
+
+	[Test]
+	public void Names_that_only_start_alike_are_no_conflict()
+	{
+		Assert.That(SafePaths.FindFolderConflict(["a", "a!", "a b", "a-b/c", "ab/a", "b/a"]), Is.Null);
+	}
+
+	[Test]
+	[CancelAfter(20_000)]
+	public void A_deeply_nested_path_is_checked_in_time_proportional_to_its_length()
+	{
+		var nested = string.Concat(Enumerable.Repeat("a/", 2_000_000)) + "a";
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(SafePaths.IsSafeEntryPath(nested), Is.True);
+			Assert.That(SafePaths.FindFolderConflict([nested, nested + "b", "b"]), Is.Null);
+		});
+	}
+
 	[Test]
 	public void A_colon_inside_a_name_is_refused_only_where_it_addresses_a_stream()
 	{

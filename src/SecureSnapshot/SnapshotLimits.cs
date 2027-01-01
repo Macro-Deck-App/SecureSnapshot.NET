@@ -28,6 +28,12 @@ public sealed record SnapshotLimits
 	public long MaxContentIndexBytes { get; init; } = 64L << 20;
 
 	/// <summary>
+	/// Bounds the JSON values in a content index, because a few bytes of JSON can take many times their size in
+	/// memory. An entry has up to six values of its own, and the application's fields count as well.
+	/// </summary>
+	public long MaxContentIndexValues { get; init; } = 3_000_000;
+
+	/// <summary>
 	/// Bounds the manifests one listing of a store returns, all together.
 	/// </summary>
 	public long MaxListedManifestBytes { get; init; } = 32L << 20;

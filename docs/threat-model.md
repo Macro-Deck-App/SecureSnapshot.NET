@@ -88,6 +88,7 @@ A backup opened with a key someone else held is read like any other input:
   one ending in a dot on Windows, is refused before the first file is written.
 - `LocalStorageProvider` does not follow links below its root, so a store folder from someone else cannot point
   garbage collection at other files. Another process that swaps a folder for a link in between is not covered.
+  A link placed in a store makes the operations on that storage fail until it is removed.
 
 The content of a snapshot has no default limit. The size of the store says nothing about it, because many entries can
 share one small object. Extraction stops before the first file when the volume has less space than the snapshot

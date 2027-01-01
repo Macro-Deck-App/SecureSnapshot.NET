@@ -290,7 +290,7 @@ public class ArchiveEdgeCaseTests
 	[TestCase("somethingElse")]
 	public void An_index_of_countless_empty_values_is_refused_for_their_number(string property)
 	{
-		var limits = SnapshotLimits.Default with { MaxEntries = 10 };
+		var limits = SnapshotLimits.Default with { MaxContentIndexValues = 1_000 };
 		var values = string.Join(',', Enumerable.Repeat("{}", 10_000));
 		var archive = ForeignArchive.Build(_key, $$"""{"{{property}}":[{{values}}]}""");
 

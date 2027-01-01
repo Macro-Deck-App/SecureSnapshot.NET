@@ -338,6 +338,42 @@ public class StoreEdgeCaseTests
 		await AssertOnlyIntact(snapshot);
 	}
 
+	[TestCase("/snapshots/")]
+	[TestCase("/store.json")]
+	public async Task A_read_that_ends_early_says_nothing_about_the_snapshot(string cut)
+	{
+		var snapshot = await Snapshot(Sources.Of("a.txt", "content"));
+
+		_storage.CutRead = id => id.Contains(cut);
+
+		Assert.ThrowsAsync<EndOfStreamException>(() => _store.VerifySnapshotAsync(snapshot.StorageId, _key));
+		Assert.ThrowsAsync<EndOfStreamException>(() => _store.OpenSnapshotAsync(snapshot.StorageId, _key));
+
+		_storage.CutRead = null;
+		await AssertOnlyIntact(snapshot);
+	}
+
+	[Test]
+	public async Task A_snapshot_over_the_restore_limits_still_counts_for_deduplication_and_collection()
+	{
+		await Snapshot(Sources.Of("a.txt", "content that is long"));
+		var unused = await Snapshot(Sources.Of("b.txt", "other"));
+		await _store.DeleteSnapshotAsync(unused.StorageId);
+		using var strict = new SnapshotStore(_storage,
+			Formats.App,
+			Path.Combine(_root, "work"),
+			new SnapshotStoreOptions { Limits = new SnapshotLimits { MaxSnapshotBytes = 10 } });
+
+		var collected = await strict.CollectGarbageAsync(_key);
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(collected.SkippedStores, Is.Empty);
+			Assert.That(collected.RemovedObjects, Is.EqualTo(1));
+			Assert.That(Files("objects").ToList(), Has.Count.EqualTo(1));
+		});
+	}
+
 	[Test]
 	public async Task A_store_folder_that_links_elsewhere_gets_nothing_there_deleted()
 	{

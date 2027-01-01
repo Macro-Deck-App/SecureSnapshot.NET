@@ -240,7 +240,9 @@ public sealed class LocalStorageProvider : IStorageProvider
 	private void EnsureNoLink(string? path)
 	{
 		for (var current = path;
-			current?.Length > _root.Length && current.StartsWith(_root, PathComparison);
+			current?.StartsWith(Path.TrimEndingDirectorySeparator(_root) + Path.DirectorySeparatorChar,
+				PathComparison)
+			== true;
 			current = Path.GetDirectoryName(current))
 		{
 			if ((new FileInfo(current).LinkTarget ?? new DirectoryInfo(current).LinkTarget) is not null)

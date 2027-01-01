@@ -174,6 +174,29 @@ public class LocalStorageProviderTests
 	}
 
 	[Test]
+	public async Task A_staging_directory_beside_the_root_may_be_a_link()
+	{
+		var target = _root + "-target";
+		var staging = _root + "-staging";
+		Directory.CreateDirectory(target);
+		Directory.CreateSymbolicLink(staging, target);
+		try
+		{
+			var storage = new LocalStorageProvider(_root, staging);
+			await storage.WriteAsync(new StorageWriteRequest("store/one",
+				1,
+				(destination, token) => destination.WriteAsync(new byte[] { 1 }, token).AsTask()));
+
+			Assert.That(await storage.ListAsync("store/").ToListAsync(), Has.Count.EqualTo(1));
+		}
+		finally
+		{
+			Directory.Delete(staging);
+			Directory.Delete(target, true);
+		}
+	}
+
+	[Test]
 	public async Task Deleting_removes_the_object_and_the_folders_it_leaves_empty()
 	{
 		await Write("store/a/objects/one", [1]);

@@ -19,10 +19,6 @@ internal static class Container
 	// What a container holds besides its payload: the manifest and the ZIP records.
 	private const int ContainerOverhead = 1 << 20;
 
-	// An entry has at most six values of its own, a skipped one three. The rest is left to the application.
-	private const int MaxIndexValuesPerEntry = 12;
-	private const int MaxFurtherIndexValues = 4096;
-
 	public static async Task<EncryptingStream> BeginWrite(
 		ZipArchive outer,
 		byte[] manifestBytes,
@@ -262,7 +258,7 @@ internal static class Container
 
 	private static ContentIndex ParseIndex(byte[] bytes, SnapshotFormat format, SnapshotLimits limits)
 	{
-		if (JsonValues.AreMoreThan(bytes, (long)MaxIndexValuesPerEntry * limits.MaxEntries + MaxFurtherIndexValues))
+		if (JsonValues.AreMoreThan(bytes, limits.MaxContentIndexValues))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
 				"The backup content index holds too many values.");

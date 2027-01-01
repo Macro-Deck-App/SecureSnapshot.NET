@@ -93,7 +93,13 @@ public abstract class BackupContent : IAsyncDisposable
 					$"The backup entry '{entry.Path}' cannot be restored safely.");
 			}
 
-			if (entry.Size < 0 || entry.Size > limits.MaxEntryBytes)
+			if (entry.Size < 0)
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
+					$"The backup entry '{entry.Path}' has an impossible size.");
+			}
+
+			if (entry.Size > limits.MaxEntryBytes)
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
 					$"The backup entry '{entry.Path}' is too large.");

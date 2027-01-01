@@ -132,9 +132,10 @@ Archive entries carry `sha256`, the hex SHA-256 of the content. Store entries ca
 and is kept.
 
 Every path is checked before anything is read: it must be relative, use `/`, contain no empty, `.` or `..`
-segment, no backslash, no NUL and no drive, and on Windows no `:`. Paths must be unique, the separate
-entry included, and no path may be a folder of another one. Sizes must not be negative or exceed the entry limit.
-An index that breaks any of this is refused as a whole.
+segment, no backslash, no NUL and no drive. The check is the same on every system, so a name with a `:` opens
+on Windows too, where it can only be restored under another name. Paths must be unique, the separate entry
+included, and no path may be a folder of another one. Sizes must not be negative or exceed the entry limit. An
+index that breaks any of this is refused as a whole.
 
 ## Archive
 

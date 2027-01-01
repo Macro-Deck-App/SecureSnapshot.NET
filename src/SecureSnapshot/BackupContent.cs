@@ -9,7 +9,8 @@ namespace SecureSnapshot;
 /// <see cref="Manifest"/> and <see cref="Index"/> are authentic. Every stream <see cref="OpenEntryAsync"/>
 /// returns checks its content against the index and throws <see cref="SecureSnapshotException"/> once the
 /// recorded length has been read if it does not match; content read before that point is unverified, so
-/// stage it and act on it only after the stream ended without an exception, as <see cref="ExtractAsync"/> does.
+/// stage it and act on it only after the stream ended without an exception, as
+/// <see cref="ExtractAsync(string,IProgress{long},CancellationToken)"/> does.
 /// </remarks>
 public abstract class BackupContent : IAsyncDisposable
 {
@@ -44,19 +45,41 @@ public abstract class BackupContent : IAsyncDisposable
 	/// <see cref="OpenEntryAsync"/>.
 	/// </exception>
 	/// <exception cref="IOException">The directory is not empty, or the volume is too full.</exception>
-	public async Task ExtractAsync(
+	public Task ExtractAsync(
 		string directory,
 		IProgress<long>? bytesWritten = null,
 		CancellationToken cancellationToken = default)
 	{
+		return ExtractAsync(directory, bytesWritten, entry => entry.Path, cancellationToken);
+	}
+
+	/// <summary>
+	/// As <see cref="ExtractAsync(string,IProgress{long},CancellationToken)"/>, but writes each entry under the
+	/// relative path <paramref name="targetPath"/> returns for it, and leaves out an entry it returns null for.
+	/// Use it for names this system does not allow, such as one with a colon on Windows. The returned paths are
+	/// checked like those of a backup, before anything is written. Other characters Windows forbids, such as ? or
+	/// *, are not checked and fail with an <see cref="IOException"/> once their entry is written.
+	/// </summary>
+	/// <exception cref="SecureSnapshotException">
+	/// <see cref="SecureSnapshotError.UnsafePath"/> for a path that cannot be written safely, that two entries
+	/// share, or that is a file and a folder, otherwise as <see cref="OpenEntryAsync"/>.
+	/// </exception>
+	/// <exception cref="IOException">The directory is not empty, or the volume is too full.</exception>
+	public async Task ExtractAsync(
+		string directory,
+		IProgress<long>? bytesWritten,
+		Func<ContentEntry, string?> targetPath,
+		CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(targetPath);
 		if (Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any())
 		{
 			throw new IOException($"'{directory}' is not empty.");
 		}
 
-		var targets = Index.Entries.Select(entry => (Entry: entry, Path: TargetOf(directory, entry))).ToList();
+		var targets = TargetsIn(directory, targetPath);
 		Directory.CreateDirectory(directory);
-		if (VolumeSpace.Available(directory) < ContentBytes)
+		if (VolumeSpace.Available(directory) < targets.Sum(target => target.Entry.Size))
 		{
 			throw new IOException($"The volume of '{directory}' has not enough space for the backup.");
 		}
@@ -87,7 +110,7 @@ public abstract class BackupContent : IAsyncDisposable
 
 		foreach (var entry in index.Entries)
 		{
-			if (!SafePaths.IsSafeEntryPath(entry.Path) || !seen.Add(entry.Path))
+			if (!SafePaths.IsRelativeEntryPath(entry.Path) || !seen.Add(entry.Path))
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
 					$"The backup entry '{entry.Path}' cannot be restored safely.");
@@ -119,11 +142,42 @@ public abstract class BackupContent : IAsyncDisposable
 		}
 	}
 
-	private static string TargetOf(string directory, ContentEntry entry)
+	private List<(ContentEntry Entry, string Path)> TargetsIn(
+		string directory,
+		Func<ContentEntry, string?> targetPath)
 	{
-		return SafePaths.ResolveInside(directory, entry.Path)
-			?? throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
-				$"The backup entry '{entry.Path}' cannot be restored safely.");
+		var targets = new List<(ContentEntry Entry, string Path)>();
+		var seen = new HashSet<string>(StringComparer.Ordinal);
+
+		foreach (var entry in Index.Entries)
+		{
+			if (targetPath(entry) is not { } relativePath)
+			{
+				continue;
+			}
+
+			if (SafePaths.ResolveInside(directory, relativePath) is not { } path)
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
+					$"The backup entry '{entry.Path}' cannot be restored safely as '{relativePath}'.");
+			}
+
+			if (!seen.Add(relativePath))
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
+					$"Two backup entries would be restored as '{relativePath}'.");
+			}
+
+			targets.Add((entry, path));
+		}
+
+		if (SafePaths.FindFolderConflict(seen) is { } conflict)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.UnsafePath,
+				$"'{conflict}' would be restored as a file and a folder.");
+		}
+
+		return targets;
 	}
 
 	private async Task Extract(

@@ -166,7 +166,7 @@ public sealed class SnapshotFormat : IEquatable<SnapshotFormat>
 	// The names an archive and an index already use, so the entry cannot take the place of one of them.
 	private static void EnsureValid(SeparateEntry entry)
 	{
-		if (!SafePaths.IsSafeEntryPath(entry.Path)
+		if (!SafePaths.IsRelativeEntryPath(entry.Path)
 			|| entry.Path is Container.ManifestEntry or Container.ContentIndexEntry
 			|| entry.Path.StartsWith(Container.FilesPrefix, StringComparison.OrdinalIgnoreCase))
 		{

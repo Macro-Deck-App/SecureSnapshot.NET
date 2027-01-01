@@ -77,15 +77,19 @@ reveals nothing about the content to someone without the key.
 
 A backup opened with a key someone else held is read like any other input:
 
-- Paths are relative, use `/`, have no `.` or `..` segment, no drive, no backslash, no NUL and, on Windows,
-  no `:`. They must be unique. One bad entry refuses the whole backup before anything is written.
+- Paths are relative, use `/`, have no `.` or `..` segment, no drive, no backslash and no NUL. They must be
+  unique. One bad entry refuses the whole backup before anything is written.
+- A path that passes can still hold a name the system gives another meaning, above all a `:` on Windows, which
+  addresses an alternate data stream. Extraction refuses it before the first file is written. An application that
+  writes entries itself must build the file path with `SafePaths.ResolveInside`, which refuses it too.
 - Counts, entry sizes, the index size and the archive size are bounded before memory is used for them (see the
   limits in [format.md](format.md#limits)). Every content stream is checked against its recorded size and hash and fails
   as soon as it is longer.
 - A content id in a snapshot must be a content id, so it cannot address another storage path.
 - Extraction writes only into an empty or new directory and creates every file, so it never overwrites a
   file and never follows a symbolic link someone placed there in advance. A name the file system would change, like
-  one ending in a dot on Windows, is refused before the first file is written.
+  one ending in a dot on Windows, is refused before the first file is written. Names the application chooses
+  instead are checked the same way.
 - `LocalStorageProvider` does not follow links below its root, so a store folder from someone else cannot point
   garbage collection at other files. Another process that swaps a folder for a link in between is not covered.
   A link placed in a store makes the operations on that storage fail until it is removed.

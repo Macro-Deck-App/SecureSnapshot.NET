@@ -30,4 +30,25 @@ internal static class JsonValues
 
 		return false;
 	}
+
+	// Names are matched as documents are read, without regard to case.
+	public static IEnumerable<JsonElement> Named(JsonElement element, string name)
+	{
+		return element.ValueKind == JsonValueKind.Object
+			? element.EnumerateObject().Where(property => IsNamed(property, name)).Select(property => property.Value)
+			: [];
+	}
+
+	private static bool IsNamed(JsonProperty property, string name)
+	{
+		try
+		{
+			return string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase);
+		}
+		catch (InvalidOperationException)
+		{
+			// The name is half of a surrogate pair, which no string can hold.
+			return false;
+		}
+	}
 }

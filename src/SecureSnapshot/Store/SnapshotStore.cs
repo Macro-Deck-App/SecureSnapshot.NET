@@ -1,6 +1,10 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using SecureSnapshot.Internal;
 using SecureSnapshot.Storage;
 
@@ -20,7 +24,7 @@ namespace SecureSnapshot.Store;
 /// storage at once: garbage collection could delete an object a snapshot being written is about to refer to.
 /// </para>
 /// </remarks>
-public sealed class SnapshotStore : IDisposable
+public sealed partial class SnapshotStore : IDisposable
 {
 	private const string DocumentName = "store.json";
 	private const string DocumentCopyName = "store.json.bak";
@@ -81,15 +85,15 @@ public sealed class SnapshotStore : IDisposable
 			{
 				foreach (var file in await ListSnapshotFiles(store.Prefix, cancellationToken))
 				{
-					var (manifest, bytes) = await ReadManifest(file.StorageId, cancellationToken);
-					manifestBytes += bytes;
+					var reading = await ReadManifest(file.StorageId, cancellationToken);
+					manifestBytes += reading.Bytes;
 					if (manifestBytes > Options.Limits.MaxListedManifestBytes)
 					{
 						throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
 							"The manifests in the storage are too large to list.");
 					}
 
-					snapshots.Add(new StoredSnapshot(file.StorageId, store.StoreId, file.Length, manifest));
+					snapshots.Add(new StoredSnapshot(file.StorageId, store.StoreId, file.Length, reading.Manifest));
 				}
 			}
 
@@ -199,7 +203,8 @@ public sealed class SnapshotStore : IDisposable
 	/// </summary>
 	/// <exception cref="SecureSnapshotException">
 	/// <see cref="SecureSnapshotError.WrongKey"/> when the manifest names another key;
-	/// <see cref="SecureSnapshotError.Corrupt"/> when the snapshot, its store or its index fails authentication.
+	/// <see cref="SecureSnapshotError.Corrupt"/> when the snapshot, its store or its index fails authentication;
+	/// <see cref="SecureSnapshotError.Unsupported"/> when a newer version wrote it.
 	/// </exception>
 	public async Task<BackupContent> OpenSnapshotAsync(
 		string storageId,
@@ -376,7 +381,8 @@ public sealed class SnapshotStore : IDisposable
 
 	/// <summary>
 	/// Deletes only what is proven unusable or unreferenced: snapshot files whose manifest cannot be read,
-	/// stores without any snapshot, and objects that no snapshot of a store the key opens refers to.
+	/// stores without any snapshot, and objects that no snapshot of a store the key opens refers to. A store
+	/// with snapshots of another <see cref="SnapshotFormat"/> or a newer version is left alone.
 	/// </summary>
 	/// <param name="key">
 	/// Opens the stores whose objects are collected. Without it, or for stores of other keys, only unreadable
@@ -413,6 +419,13 @@ public sealed class SnapshotStore : IDisposable
 
 					await _storage.DeleteAsync(file.StorageId, cancellationToken);
 					removedSnapshots.Add(file.StorageId);
+				}
+
+				// What another format's snapshots refer to is as unknown as with one that does not decrypt.
+				if (await HasSnapshotOfAnotherFormat(location.Prefix, cancellationToken))
+				{
+					skippedStores.Add(location.StoreId);
+					continue;
 				}
 
 				if (remaining == 0)
@@ -635,6 +648,23 @@ public sealed class SnapshotStore : IDisposable
 		return files;
 	}
 
+	private async Task<bool> HasSnapshotOfAnotherFormat(string storePrefix, CancellationToken cancellationToken)
+	{
+		await foreach (var file in _storage.ListAsync(storePrefix + OpenStore.SnapshotsFolder, cancellationToken))
+		{
+			if (!file.Name.EndsWith(Format.SnapshotExtension, StringComparison.OrdinalIgnoreCase)
+				&& (SnapshotName().IsMatch(file.Name) || await HasManifest(file, cancellationToken)))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	[GeneratedRegex(@"^\d{8}T\d{6}Z-[0-9a-f]{32}\.[A-Za-z0-9_-]+$", RegexOptions.CultureInvariant)]
+	private static partial Regex SnapshotName();
+
 	private async Task<StorageObject?> FindSnapshotFile(string storageId, CancellationToken cancellationToken)
 	{
 		var storePrefix = storageId[..(storageId.LastIndexOf('/') + 1 - OpenStore.SnapshotsFolder.Length)];
@@ -645,10 +675,14 @@ public sealed class SnapshotStore : IDisposable
 	private async Task<BackupManifest?> ReadCompleteManifest(StorageObject file, CancellationToken cancellationToken)
 	{
 		using var complete = await ReadSnapshotFile(file.StorageId, file.Length, cancellationToken);
+		if (complete is null)
+		{
+			return null;
+		}
 
-		return complete is null
-			? null
-			: (await Container.ReadManifest(complete, MaxSnapshotPayloadBytes, cancellationToken)).Manifest;
+		var reading = await Container.ReadManifest(complete, MaxSnapshotPayloadBytes, cancellationToken);
+
+		return reading.Refusal is null ? reading.Manifest : throw reading.Refusal;
 	}
 
 	private async Task<Dictionary<string, long>> ListObjects(OpenStore store, CancellationToken cancellationToken)
@@ -666,28 +700,20 @@ public sealed class SnapshotStore : IDisposable
 		return objects;
 	}
 
-	private async Task<(BackupManifest? Manifest, int Bytes)> ReadManifest(
-		string storageId,
-		CancellationToken cancellationToken)
+	private async Task<ManifestReading> ReadManifest(string storageId, CancellationToken cancellationToken)
 	{
 		await using var stream = await _storage.OpenReadAsync(storageId, cancellationToken);
-		try
-		{
-			return stream is null
-				? default
-				: await Container.ReadManifest(stream, MaxSnapshotPayloadBytes, cancellationToken);
-		}
-		catch (SecureSnapshotException)
-		{
-			return default;
-		}
+
+		return stream is null
+			? default
+			: await Container.ReadManifest(stream, MaxSnapshotPayloadBytes, cancellationToken);
 	}
 
 	// Asked before something is deleted, so a file that is missing, too large or not delivered completely
 	// does not count: that says nothing about what it holds.
 	private async Task<bool> HasNoManifest(StorageObject file, CancellationToken cancellationToken)
 	{
-		if ((await ReadManifest(file.StorageId, cancellationToken)).Manifest is not null)
+		if (!(await ReadManifest(file.StorageId, cancellationToken)).IsAbsent)
 		{
 			return false;
 		}
@@ -697,13 +723,41 @@ public sealed class SnapshotStore : IDisposable
 			using var complete = await ReadSnapshotFile(file.StorageId, file.Length, cancellationToken);
 
 			return complete is not null
-				&& (await Container.ReadManifest(complete, MaxSnapshotPayloadBytes, cancellationToken))
-				.Manifest is null;
+				&& (await Container.ReadManifest(complete, MaxSnapshotPayloadBytes, cancellationToken)).IsAbsent;
 		}
 		catch (SecureSnapshotException)
 		{
 			return false;
 		}
+	}
+
+	// Not the opposite of HasNoManifest: a file too large to be a snapshot has none, and proves nothing either.
+	private async Task<bool> HasManifest(StorageObject file, CancellationToken cancellationToken)
+	{
+		if (!(await ReadManifest(file.StorageId, cancellationToken)).IsAbsent)
+		{
+			return true;
+		}
+
+		try
+		{
+			using var complete = await ReadSnapshotFile(file.StorageId, file.Length, cancellationToken);
+
+			return complete is not null
+				&& !(await Container.ReadManifest(complete, MaxSnapshotPayloadBytes, cancellationToken)).IsAbsent;
+		}
+		catch (SecureSnapshotException)
+		{
+			return false;
+		}
+	}
+
+	// Looked at as bytes first: the value may be of any length and need not even be valid text.
+	private static string? ContentIdIn(JsonElement value)
+	{
+		var raw = JsonMarshal.GetRawUtf8Value(value);
+
+		return raw.Length == ObjectCodec.ContentIdLength + 2 ? Encoding.UTF8.GetString(raw[1..^1]) : null;
 	}
 
 	private async Task<MemoryStream?> ReadSnapshotFile(
@@ -769,6 +823,13 @@ public sealed class SnapshotStore : IDisposable
 					contents.Stored.Add(entry.ContentId!);
 				}
 			}
+
+			// The separate entry of a format that has one reads as the application's own property without it.
+			contents.Live.UnionWith((index.Properties ?? []).Values
+				.SelectMany(property => JsonValues.Named(property, nameof(ContentEntry.ContentId)))
+				.Select(ContentIdIn)
+				.OfType<string>()
+				.Where(objects.ContainsKey));
 		}
 
 		return contents;

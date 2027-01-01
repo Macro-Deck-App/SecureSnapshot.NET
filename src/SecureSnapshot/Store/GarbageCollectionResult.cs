@@ -5,7 +5,7 @@ namespace SecureSnapshot.Store;
 /// <param name="RemovedStores">Stores deleted because they held no snapshot.</param>
 /// <param name="SkippedStores">
 /// Stores whose objects were left alone: the key did not open them, or one of their snapshots could not be
-/// decrypted, so what it refers to is unknown.
+/// decrypted or is of another format, so what it refers to is unknown.
 /// </param>
 public sealed record GarbageCollectionResult(
 	IReadOnlyList<string> RemovedSnapshots,

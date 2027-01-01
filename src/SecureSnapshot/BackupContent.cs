@@ -128,11 +128,12 @@ public abstract class BackupContent : IAsyncDisposable
 					$"The backup entry '{entry.Path}' is too large.");
 			}
 
-			total += entry.Size;
-			if (total > maxTotalBytes)
+			if (entry.Size > (maxTotalBytes ?? long.MaxValue) - total)
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup is too large.");
 			}
+
+			total += entry.Size;
 		}
 
 		if (SafePaths.FindFolderConflict(seen) is { } conflict)

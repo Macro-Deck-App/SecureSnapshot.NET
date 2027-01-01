@@ -53,8 +53,9 @@ See [Local machine](#local-machine).
 - **Rollback.** The storage can return an older snapshot or an older object set, or drop the newest
   snapshots. Each snapshot is authentic on its own. Nothing ties snapshots into a sequence, so the library
   cannot tell that a newer one existed.
-- **Blocking garbage collection or a listing.** A snapshot file that cannot be decrypted keeps garbage collection
-  from deleting objects, and too many manifests make a listing fail instead of using up the memory.
+- **Blocking garbage collection or a listing.** A snapshot file that cannot be decrypted, or one of another format,
+  keeps garbage collection from deleting objects, and too many manifests make a listing fail instead of using up the
+  memory.
 - **Influence on retention.** Manifests are read without a key when snapshots are listed, so the storage can
   change `createdAt` and with it which snapshots retention keeps. It could delete them directly as well.
 

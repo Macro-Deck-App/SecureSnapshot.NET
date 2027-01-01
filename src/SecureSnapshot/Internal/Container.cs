@@ -39,7 +39,7 @@ internal static class Container
 		return StreamEncryption.CreateEncryptor(payloadStream, format, key.Span, manifestBytes);
 	}
 
-	public static async Task<(BackupManifest? Manifest, int Bytes)> ReadManifest(
+	public static async Task<ManifestReading> ReadManifest(
 		Stream container,
 		long maxPayloadBytes,
 		CancellationToken cancellationToken)
@@ -49,7 +49,11 @@ internal static class Container
 			using var outer = await OpenOuter(container, maxPayloadBytes, cancellationToken);
 			var bytes = await ReadManifestBytes(outer, cancellationToken);
 
-			return bytes is null ? default : (SnapshotJson.TryDeserialize<BackupManifest>(bytes), bytes.Length);
+			return bytes is null ? default : ParseManifest(bytes);
+		}
+		catch (SecureSnapshotException e)
+		{
+			return new ManifestReading(null, Refusal: e);
 		}
 		catch (Exception e) when (IsMalformedZip(e))
 		{
@@ -75,8 +79,10 @@ internal static class Container
 			var manifestBytes = await ReadManifestBytes(outer, cancellationToken)
 				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 					"The backup has no readable manifest.");
-			var manifest = SnapshotJson.TryDeserialize<BackupManifest>(manifestBytes)
-				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup manifest is not valid.");
+			var reading = ParseManifest(manifestBytes);
+			var manifest = reading.Manifest
+				?? throw reading.Refusal
+					?? new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup manifest is not valid.");
 			EnsureSupported(manifest);
 
 			var namesKey = !string.IsNullOrEmpty(manifest.RecoveryKeyId);
@@ -405,16 +411,66 @@ internal static class Container
 		}
 	}
 
+	private static ManifestReading ParseManifest(byte[] bytes)
+	{
+		if (SnapshotJson.TryDeserialize<BackupManifest>(bytes) is { } manifest)
+		{
+			return new ManifestReading(manifest, bytes.Length);
+		}
+
+		try
+		{
+			var options = new JsonDocumentOptions { AllowTrailingCommas = true, MaxDepth = MaxManifestBytes };
+			using var document = JsonDocument.Parse(bytes, options);
+			if (document.RootElement.ValueKind != JsonValueKind.Object)
+			{
+				return new ManifestReading(null, bytes.Length);
+			}
+
+			return new ManifestReading(null,
+				bytes.Length,
+				NamesAnotherVersion(document.RootElement)
+					? new SecureSnapshotException(SecureSnapshotError.Unsupported,
+						"The backup has a format this version does not read.")
+					: new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup manifest is not valid."));
+		}
+		catch (JsonException)
+		{
+			return new ManifestReading(null, bytes.Length);
+		}
+	}
+
+	private static bool NamesAnotherVersion(JsonElement manifest)
+	{
+		return JsonValues.Named(manifest, nameof(BackupManifest.FormatVersion))
+				.Any(version => IsAnotherNumber(version, BackupManifest.CurrentFormatVersion))
+			|| JsonValues.Named(manifest, nameof(BackupManifest.Encryption))
+				.SelectMany(encryption => JsonValues.Named(encryption, nameof(ManifestEncryption.Version)))
+				.Any(version => IsAnotherNumber(version, ManifestEncryption.CurrentVersion));
+	}
+
+	private static bool IsAnotherNumber(JsonElement value, int expected)
+	{
+		return value.ValueKind == JsonValueKind.Number
+			&& !(value.TryGetInt32(out var number) && number == expected);
+	}
+
 	private static async Task<byte[]?> ReadManifestBytes(ZipArchive outer, CancellationToken cancellationToken)
 	{
 		var entry = outer.GetEntry(ManifestEntry);
-		if (entry is null || entry.Length > MaxManifestBytes)
+		if (entry is null)
 		{
 			return null;
 		}
 
-		await using var stream = entry.Open();
+		byte[]? bytes = null;
+		if (entry.Length <= MaxManifestBytes)
+		{
+			await using var stream = entry.Open();
+			bytes = await BoundedRead.ReadAll(stream, MaxManifestBytes, cancellationToken);
+		}
 
-		return await BoundedRead.ReadAll(stream, MaxManifestBytes, cancellationToken);
+		return bytes
+			?? throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup manifest is too large.");
 	}
 }

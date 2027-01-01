@@ -5,15 +5,16 @@
         <RootNamespace>SecureSnapshot</RootNamespace>
         <IsPackable>true</IsPackable>
         <PackageId>SecureSnapshot.NET</PackageId>
-        <Description>Encrypted, incremental and deduplicated snapshot backups with pluggable storage providers.</Description>
+        <Description>Encrypted backups for .NET applications: single-file archives and incremental, deduplicated snapshots in a local folder or any other storage you plug in. AES-256-GCM, no dependencies.</Description>
         <Authors>Manuel Mayer</Authors>
         <Copyright>Copyright (c) 2026 Manuel Mayer</Copyright>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <PackageProjectUrl>https://github.com/Macro-Deck-App/SecureSnapshot.NET</PackageProjectUrl>
         <RepositoryUrl>https://github.com/Macro-Deck-App/SecureSnapshot.NET</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
-        <PackageTags>backup;snapshot;encryption;deduplication;aes-gcm</PackageTags>
+        <PackageTags>backup;snapshot;incremental;deduplication;encryption;aes-gcm;restore;storage</PackageTags>
         <PackageReadmeFile>README.md</PackageReadmeFile>
+        <PackageIcon>icon.png</PackageIcon>
         <PublishRepositoryUrl>true</PublishRepositoryUrl>
         <EmbedUntrackedSources>true</EmbedUntrackedSources>
         <IncludeSymbols>true</IncludeSymbols>
@@ -26,6 +27,7 @@
 
     <ItemGroup>
         <None Include="../../README.md" Pack="true" PackagePath="/" />
+        <None Include="../../assets/icon.png" Pack="true" PackagePath="/" />
         <InternalsVisibleTo Include="SecureSnapshot.Tests" />
     </ItemGroup>
 

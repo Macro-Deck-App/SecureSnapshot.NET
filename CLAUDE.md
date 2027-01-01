@@ -10,6 +10,12 @@ Branch before working. Prefix `feature/`, `fix/`, `refactor/`, `chore/`, `docs/`
 kebab-case description and the issue number when one exists. Commit subjects are short imperative
 sentences of at most 50 characters, without a body, a trailing period or backticks.
 
+## Releases
+
+Merge `main` into `production` through a pull request and tag the result, for example `v0.1.0-alpha.1`.
+[release.yml](.github/workflows/release.yml) takes the version from the tag and publishes it to nuget.org.
+A published version can never be replaced, so never create a release tag without being asked.
+
 ## Compatibility commitments
 
 Two surfaces are commitments, and a fix that needs to break either stops and asks first:
@@ -112,6 +118,8 @@ There are three documents beside the code: [README.md](README.md) for consumers,
 [docs/threat-model.md](docs/threat-model.md). [SECURITY.md](SECURITY.md) says how to report a
 vulnerability. Do not add more documentation files without a concrete need, and do not repeat one
 document in another: link to it.
+
+The README is also the package page on nuget.org, which drops relative links and HTML: link with full URLs.
 
 Update the format specification in the same change as any format behaviour, and the threat model in
 the same change as anything that moves a trust boundary.

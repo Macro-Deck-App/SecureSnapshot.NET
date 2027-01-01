@@ -21,30 +21,11 @@ Your application decides when to back up and what, keeps the recovery key, and p
 place. Only file contents and paths are backed up. Timestamps, permissions, symbolic links and empty folders
 are not.
 
-## How incremental snapshots work
-
-Each recovery key has its own store with a random store key, which is wrapped under the recovery key. Every
-file is hashed with a key derived from the store key. New content is encrypted into an object named by that
-hash, content the store already has is not written again. The snapshot itself is a small encrypted index that
-says which object holds the content of which path.
-
-The objects are written and read back first, the snapshot file comes last. If a backup stops halfway, there is
-no snapshot, and a later one does not trust the objects it left behind. Garbage collection only removes objects
-when it could read every snapshot of the store.
-
-## Cryptography
-
-AES-256-GCM in segments for all data, HKDF-SHA256 for key derivation and HMAC-SHA256 for content ids. Every
-stream gets its own random data key. All of it comes from the .NET cryptography APIs, the library implements no
-primitive itself. [docs/format.md](docs/format.md) has the full construction.
-
-There is no public-key cryptography in it, which is the part a quantum computer would break. All keys have 256
-bits, so the best known quantum attack on them still needs about 2^128 steps. The
-[threat model](docs/threat-model.md#quantum-computers) says what that covers and what it does not.
-
 ## Usage
 
-The package is not published yet. Reference the project, or build the package with `dotnet pack`.
+```bash
+dotnet add package SecureSnapshot.NET --prerelease
+```
 
 ```csharp
 using SecureSnapshot;
@@ -54,11 +35,13 @@ using SecureSnapshot.Store;
 // The application's format, fixed for good: its name goes into every key derivation.
 var format = SnapshotFormat.Create("MyApp", ".snapshot");
 
-// Once: create a key and show its text form to the user. Keep the key in a credential store.
+// Once: create a key and show its text form to the user.
+// Keep the key in a credential store.
 using var key = RecoveryKey.Generate(format);
 Console.WriteLine(key.Export());
 
-using var store = new SnapshotStore(new LocalStorageProvider(@"D:\Backups"), format, @"D:\Backups.work");
+var storage = new LocalStorageProvider(@"D:\Backups");
+using var store = new SnapshotStore(storage, format, @"D:\Backups.work");
 
 // A snapshot: scan, look at what would be written, then commit.
 var request = new SnapshotRequest
@@ -76,7 +59,8 @@ await using (var draft = await store.PrepareSnapshotAsync(request, key))
 }
 
 // Restore the newest snapshot into an empty directory.
-var latest = (await store.ListSnapshotsAsync()).MaxBy(snapshot => snapshot.Manifest?.CreatedAt);
+var snapshots = await store.ListSnapshotsAsync();
+var latest = snapshots.MaxBy(snapshot => snapshot.Manifest?.CreatedAt);
 await using (var content = await store.OpenSnapshotAsync(latest!.StorageId, key))
 {
     await content.ExtractAsync(restoreDirectory);
@@ -97,7 +81,10 @@ but `ExtractAsync` refuses a colon before it writes anything and fails at a `?` 
 entry. Pass a function that gives such entries another name, or null to leave them out:
 
 ```csharp
-await content.ExtractAsync(restoreDirectory, null, entry => entry.Path.Replace(':', '_').Replace('?', '_'));
+await content.ExtractAsync(
+    restoreDirectory,
+    null,
+    entry => entry.Path.Replace(':', '_').Replace('?', '_'));
 ```
 
 The manifest is stored in plaintext so a backup can be listed without its key. Only put fields there the
@@ -119,19 +106,46 @@ var format = SnapshotFormat.Create(new SnapshotFormatOptions
 });
 ```
 
+## How incremental snapshots work
+
+Each recovery key has its own store with a random store key, which is wrapped under the recovery key. Every
+file is hashed with a key derived from the store key. New content is encrypted into an object named by that
+hash, content the store already has is not written again. The snapshot itself is a small encrypted index that
+says which object holds the content of which path.
+
+The objects are written and read back first, the snapshot file comes last. If a backup stops halfway, there is
+no snapshot, and a later one does not trust the objects it left behind. Garbage collection only removes objects
+when it could read every snapshot of the store.
+
+## Cryptography
+
+AES-256-GCM in segments for all data, HKDF-SHA256 for key derivation and HMAC-SHA256 for content ids. Every
+stream gets its own random data key. All of it comes from the .NET cryptography APIs, the library implements no
+primitive itself. The [format specification][format] has the full construction.
+
+There is no public-key cryptography in it, which is the part a quantum computer would break. All keys have 256
+bits, so the best known quantum attack on them still needs about 2^128 steps. The
+[threat model][quantum] says what that covers and what it does not.
+
 ## Security model and limitations
 
 The storage can't read the backups, and changes to them are detected. It can still delete them, withhold them or
 hand back an older snapshot, and it sees the number and size of objects and when they are written. An entry is
 verified once its stream was read to the end, so don't act on its content before that.
 
-Read [docs/threat-model.md](docs/threat-model.md) before relying on it. The library has not been
+Read the [threat model][threats] before relying on it. The library has not been
 independently audited.
 
-## Security issues
+## Feedback
 
-See [SECURITY.md](SECURITY.md).
+Bugs and questions go to the [issues](https://github.com/Macro-Deck-App/SecureSnapshot.NET/issues). Please report
+security issues privately as described in [SECURITY.md][security].
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/Macro-Deck-App/SecureSnapshot.NET/blob/main/LICENSE)
+
+[format]: https://github.com/Macro-Deck-App/SecureSnapshot.NET/blob/main/docs/format.md
+[quantum]: https://github.com/Macro-Deck-App/SecureSnapshot.NET/blob/main/docs/threat-model.md#quantum-computers
+[threats]: https://github.com/Macro-Deck-App/SecureSnapshot.NET/blob/main/docs/threat-model.md
+[security]: https://github.com/Macro-Deck-App/SecureSnapshot.NET/blob/main/SECURITY.md

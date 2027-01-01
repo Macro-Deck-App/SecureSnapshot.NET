@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 2000">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#1e75c3"/><stop offset="1" stop-color="#2196f3"/></linearGradient>
+    <linearGradient id="blue-edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2196f3"/><stop offset="1" stop-color="#1e75c3"/></linearGradient>
+    <linearGradient id="indigo" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#6366f1"/><stop offset="1" stop-color="#156fc0"/></linearGradient>
+    <linearGradient id="indigo-edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#156fc0"/><stop offset="1" stop-color="#6366f1"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#6366f1"/><stop offset="1" stop-color="#a877f7"/></linearGradient>
+    <linearGradient id="purple-edge" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#a877f7"/><stop offset="1" stop-color="#6366f1"/></linearGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2a2a2a"/><stop offset="1" stop-color="#242424"/></linearGradient>
+    <linearGradient id="shadow" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#121212"/><stop offset="1" stop-color="#1a1a1a"/></linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="42"/></filter>
+    <clipPath id="clip"><rect x="8" y="8" width="1984" height="1984" rx="192"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="1984" height="1984" rx="192" fill="url(#plate)"/>
+  <path clip-path="url(#clip)" d="M1482 278L3482 2278V4000H2338L338 1712Z" fill="url(#shadow)"/>
+  <rect x="480" y="240" width="1040" height="600" rx="130" fill="#2196f3" opacity="0.75" filter="url(#glow)"/>
+  <rect x="480" y="240" width="1040" height="600" rx="130" fill="url(#blue-edge)"/>
+  <rect x="518" y="278" width="964" height="524" rx="92" fill="url(#blue)"/>
+  <rect x="390" y="440" width="1220" height="700" rx="130" fill="#6366f1" opacity="0.75" filter="url(#glow)"/>
+  <rect x="390" y="440" width="1220" height="700" rx="130" fill="url(#indigo-edge)"/>
+  <rect x="428" y="478" width="1144" height="624" rx="92" fill="url(#indigo)"/>
+  <rect x="300" y="660" width="1400" height="1090" rx="130" fill="#a877f7" opacity="0.75" filter="url(#glow)"/>
+  <rect x="300" y="660" width="1400" height="1090" rx="130" fill="url(#purple-edge)"/>
+  <rect x="338" y="698" width="1324" height="1014" rx="92" fill="url(#purple)"/>
+  <path d="M800 1190v-130a200 200 0 0 1 400 0v130" fill="none" stroke="#fff" stroke-width="100" stroke-linecap="round"/>
+  <path fill="#fff" fill-rule="evenodd" d="M760 1130h480a90 90 0 0 1 90 90v260a90 90 0 0 1-90 90H760a90 90 0 0 1-90-90v-260a90 90 0 0 1 90-90Zm240 110a75 75 0 0 0-40 138v72a40 40 0 0 0 80 0v-72a75 75 0 0 0-40-138Z"/>
+</svg>

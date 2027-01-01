@@ -1,0 +1,34 @@
+{
+  "recoveryKey": "MDBK1-K5XBV-H9RBJ-JSA28-VZC0H-BMA18-7VEB6-B4PE3-REVJG-GRNBR-V5CH0-4KKV0",
+  "snapshots": [
+    {
+      "backupId": "64400b95-559c-424a-a6ee-281c6bd40458",
+      "files": {
+        "data/icons/custom/large.png": "f527d95ccb554ffe87168b752d97891a560a3f67910dfee9e3243181748a8c05",
+        "data/icons/custom/small.png": "1a0f8b3719706282eac42a11d6c9b185fcf4d843818a2dae8a7aeadf1f71bc48",
+        "data/icons/custom/Übergröße – 日本語.svg": "dbe56a8887c8ce50f213a0827c3cde66debc3e6a4de9a93d0f10f7dd867bbb17",
+        "data/profiles/e43703f2-ad21-467c-a658-29f103282146.json": "0514511c4e97af0bb1d085b424aabcf7b28a32151cbbb21217e6d6015f6c9c55",
+        "data/user-variables.json": "e53d83f1821f4510d05022b85ba4be9a574d957c7f68eb521c650da955768ece",
+        "db/database.db": "9f8e6d9626c5f346b63930768419e1acc02d2872a5b3bf47e52ce16d74203c0f",
+        "keys/key-ea8cb51b-3e6a-44cd-8346-475bca9eab2c.xml": "6970c5ca44b85ff0abf17b851c2a9caafdb71590f4c16cc1a0b660fdee01bb8a",
+        "plugins/com.example.demo/1.0.0/empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "plugins/com.example.demo/1.0.0/plugin.dll": "c101788b6afba884134672ee5ac5861221ef12fc507b93388a403d0829ef8de0"
+      }
+    },
+    {
+      "backupId": "ecb3a893-805b-41b3-bef4-b4aae2bb4fb3",
+      "files": {
+        "data/icons/custom/copy of large.png": "f527d95ccb554ffe87168b752d97891a560a3f67910dfee9e3243181748a8c05",
+        "data/icons/custom/large.png": "f527d95ccb554ffe87168b752d97891a560a3f67910dfee9e3243181748a8c05",
+        "data/icons/custom/small.png": "73b80d2431a4b8dd385898537ecc9ebd7be839ec1a8ed95c96b3d25c624dc8c0",
+        "data/profiles/480c1f62-9d82-4fa6-a456-c8067a3e8a4f.json": "28dc3be529142f4c629748a566ba2d864343e775229ce183260aac91a599f2dd",
+        "data/profiles/e43703f2-ad21-467c-a658-29f103282146.json": "0514511c4e97af0bb1d085b424aabcf7b28a32151cbbb21217e6d6015f6c9c55",
+        "data/user-variables.json": "e53d83f1821f4510d05022b85ba4be9a574d957c7f68eb521c650da955768ece",
+        "db/database.db": "9f8e6d9626c5f346b63930768419e1acc02d2872a5b3bf47e52ce16d74203c0f",
+        "keys/key-ea8cb51b-3e6a-44cd-8346-475bca9eab2c.xml": "6970c5ca44b85ff0abf17b851c2a9caafdb71590f4c16cc1a0b660fdee01bb8a",
+        "plugins/com.example.demo/1.0.0/empty.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "plugins/com.example.demo/1.0.0/plugin.dll": "c101788b6afba884134672ee5ac5861221ef12fc507b93388a403d0829ef8de0"
+      }
+    }
+  ]
+}

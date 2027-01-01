@@ -67,7 +67,8 @@ jobs:
       - name: Check formatting
         run: |
           dotnet new sln -n SecureSnapshot.Format --format sln
-          dotnet sln SecureSnapshot.slnx list | grep '\.csproj$' | xargs dotnet sln SecureSnapshot.Format.sln add
+          dotnet sln SecureSnapshot.slnx list | grep '\.csproj$' \
+            | xargs dotnet sln SecureSnapshot.Format.sln add --include-references false
           dotnet restore SecureSnapshot.Format.sln
           for _ in 1 2; do
             jb cleanupcode SecureSnapshot.Format.sln \

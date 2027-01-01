@@ -4,7 +4,7 @@ A .NET library that lets an application back up its data encrypted. It writes si
 incremental, deduplicated snapshots, to a local folder or any other storage you plug in. It has no
 dependencies besides .NET itself and runs on .NET 10 and 11.
 
-Currently it is an alpha. The on-disk format is stable, the API may still change before 1.0.
+The on-disk format is stable, the API may still change before 1.0.
 
 ## What it does
 
@@ -24,7 +24,7 @@ are not.
 ## Usage
 
 ```bash
-dotnet add package SecureSnapshot.NET --prerelease
+dotnet add package SecureSnapshot.NET
 ```
 
 ```csharp

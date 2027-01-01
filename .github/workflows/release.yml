@@ -109,3 +109,13 @@ jobs:
         run: >
           dotnet nuget push "artifacts/SecureSnapshot.NET.$VERSION.nupkg"
           --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+
+  github-packages:
+    name: GitHub Packages
+    needs: [check, publish]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/github-packages.yml
+    with:
+      version: ${{ needs.check.outputs.version }}

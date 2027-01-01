@@ -13,7 +13,8 @@ sentences of at most 50 characters, without a body, a trailing period or backtic
 ## Releases
 
 Merge `main` into `production` through a pull request and tag the result, for example `v0.1.0-alpha.1`.
-[release.yml](.github/workflows/release.yml) takes the version from the tag and publishes it to nuget.org.
+[release.yml](.github/workflows/release.yml) takes the version from the tag and publishes it to nuget.org,
+then copies it to GitHub Packages.
 A published version can never be replaced, so never create a release tag without being asked.
 
 ## Compatibility commitments

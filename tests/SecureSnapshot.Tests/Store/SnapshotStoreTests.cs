@@ -611,6 +611,19 @@ public class SnapshotStoreTests
 		});
 	}
 
+	[Test]
+	public async Task An_index_property_that_is_no_text_does_not_stop_the_store()
+	{
+		Seed("a.bin", 100);
+		var damaged = await Snapshot();
+		await WriteIndex(damaged, [.. "{\"entries\":[],\"x\":{\"contentId\":\""u8, 0xff, .. "\"}}"u8]);
+
+		await _store.CollectGarbageAsync(_key);
+		var later = await Snapshot();
+
+		Assert.That((await _store.VerifySnapshotAsync(later.StorageId, _key)).IsIntact, Is.True);
+	}
+
 	// Many entries sharing one small object: the store is tiny, what it claims to hold is not.
 	[Test]
 	public async Task A_snapshot_claiming_more_than_the_disk_holds_is_refused_before_anything_is_extracted()
@@ -711,6 +724,11 @@ public class SnapshotStoreTests
 		}
 
 		change(index);
+		await WriteIndex(snapshot, SnapshotJson.Serialize(index));
+	}
+
+	private async Task WriteIndex(StoredSnapshot snapshot, byte[] index)
+	{
 		var storeFolder = Path.Combine(_root, "storage", "store", snapshot.StoreId.ToString("N"));
 		var document = SnapshotJson.TryDeserialize<StoreDocument>(
 			await File.ReadAllBytesAsync(Path.Combine(storeFolder, "store.json")))!;
@@ -720,7 +738,7 @@ public class SnapshotStoreTests
 		await using var destination = File.Create(StoragePath(snapshot.StorageId));
 		await SnapshotFile.Write(destination,
 			snapshot.Manifest!,
-			SnapshotJson.Serialize(index),
+			index,
 			keys,
 			CancellationToken.None);
 	}

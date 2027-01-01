@@ -119,6 +119,8 @@ There are three documents beside the code: [README.md](README.md) for consumers,
 vulnerability. Do not add more documentation files without a concrete need, and do not repeat one
 document in another: link to it.
 
+The README is also the package page on nuget.org, which drops relative links and HTML: link with full URLs.
+
 Update the format specification in the same change as any format behaviour, and the threat model in
 the same change as anything that moves a trust boundary.
 

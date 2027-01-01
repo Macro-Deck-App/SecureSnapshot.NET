@@ -11,8 +11,6 @@ namespace SecureSnapshot.Archives;
 /// </summary>
 public static class BackupArchive
 {
-	private const string FilesPrefix = "files/";
-
 	/// <summary>
 	/// Writes an archive of the request's sources to <paramref name="destination"/>, encrypted under
 	/// <paramref name="key"/>, and returns its index.
@@ -33,6 +31,8 @@ public static class BackupArchive
 			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The backup holds too many entries.");
 		}
 
+		SnapshotSource.EnsureDistinctPaths(request.Files, nameof(request));
+
 		request.Manifest.RecoveryKeyId = key.Id;
 		request.Manifest.Encryption = new ManifestEncryption();
 		var manifestBytes = SnapshotJson.Serialize(request.Manifest);
@@ -47,26 +47,12 @@ public static class BackupArchive
 			{
 				await WriteEntry(inner, Container.ManifestEntry, manifestBytes, cancellationToken);
 
-				if (request.Database is { } database)
-				{
-					index.Database = await WriteSource(inner,
-							ContentIndex.DatabasePath,
-							database,
-							CompressionLevel.Fastest,
-							request,
-							total,
-							cancellationToken)
-						?? throw new IOException("The database source could not be opened.");
-					index.Database.Path = ContentIndex.DatabasePath;
-					request.EntriesProcessed?.Report(1);
-				}
-
 				foreach (var file in request.Files)
 				{
 					cancellationToken.ThrowIfCancellationRequested();
 
 					var entry = await WriteSource(inner,
-						FilesPrefix + file.Path,
+						Container.EntryName(file.Path, key.Format),
 						file,
 						EntryCompression.ShouldCompress(file.Path)
 							? CompressionLevel.Fastest
@@ -88,7 +74,7 @@ public static class BackupArchive
 				request.CompleteIndex?.Invoke(index);
 
 				// Written last so it can describe every entry before it. Readers look it up by name.
-				var indexBytes = SnapshotJson.Serialize(index);
+				var indexBytes = Container.SerializeIndex(index, key.Format);
 				if (indexBytes.LongLength > limits.MaxContentIndexBytes)
 				{
 					throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
@@ -178,15 +164,18 @@ public static class BackupArchive
 			var payload = new ZipArchive(payloadFile, ZipArchiveMode.Read, false);
 			try
 			{
-				if (payload.Entries.Count > limits.MaxEntries + 3)
+				if (payload.Entries.Count > limits.MaxEntries + 2L)
 				{
 					throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
 						"The backup holds too many entries.");
 				}
 
-				var index = await Container.ReadIndex(payload, limits.MaxContentIndexBytes, cancellationToken);
+				var index = await Container.ReadIndex(payload,
+					key.Format,
+					limits.MaxContentIndexBytes,
+					cancellationToken);
 
-				return new ArchiveContent(manifest, index, limits, payload);
+				return new ArchiveContent(manifest, index, key.Format, limits, payload);
 			}
 			catch
 			{
@@ -220,7 +209,7 @@ public static class BackupArchive
 		{
 			stream = await source.Open(cancellationToken);
 		}
-		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		catch (Exception e) when (!source.IsRequired && e is IOException or UnauthorizedAccessException)
 		{
 			return null;
 		}
@@ -291,11 +280,18 @@ public static class BackupArchive
 
 	private sealed class ArchiveContent : BackupContent
 	{
+		private readonly SnapshotFormat _format;
 		private readonly ZipArchive _payload;
 
-		public ArchiveContent(BackupManifest manifest, ContentIndex index, SnapshotLimits limits, ZipArchive payload)
+		public ArchiveContent(
+			BackupManifest manifest,
+			ContentIndex index,
+			SnapshotFormat format,
+			SnapshotLimits limits,
+			ZipArchive payload)
 			: base(manifest, index)
 		{
+			_format = format;
 			_payload = payload;
 			Validate(index, limits, limits.MaxArchiveBytes);
 		}
@@ -307,9 +303,7 @@ public static class BackupArchive
 				throw new ArgumentException("The entry is not part of this backup.", nameof(entry));
 			}
 
-			var name = ReferenceEquals(entry, Index.Database) ? ContentIndex.DatabasePath : FilesPrefix + entry.Path;
-
-			var zipEntry = _payload.GetEntry(name)
+			var zipEntry = _payload.GetEntry(Container.EntryName(entry.Path, _format))
 				?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
 					$"'{entry.Path}' is missing from the backup.");
 			if (entry.Sha256.Length == 0)

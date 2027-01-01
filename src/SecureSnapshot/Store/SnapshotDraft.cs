@@ -73,7 +73,7 @@ public sealed class SnapshotDraft : IAsyncDisposable
 
 			var index = BuildIndex();
 			_request.CompleteIndex?.Invoke(index);
-			var indexBytes = SnapshotJson.Serialize(index);
+			var indexBytes = Container.SerializeIndex(index, _owner.Format);
 			if (indexBytes.LongLength > _owner.Options.Limits.MaxContentIndexBytes)
 			{
 				throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The snapshot index is too large.");
@@ -232,25 +232,16 @@ public sealed class SnapshotDraft : IAsyncDisposable
 				continue;
 			}
 
-			var entry = new ContentEntry
+			index.Entries.Add(new ContentEntry
 			{
-				Path = item.IsDatabase ? ContentIndex.DatabasePath : item.Source.Path,
+				Path = item.Source.Path,
 				Size = item.Size,
 				ContentId = item.ContentId,
 				StoredLength = item.StoredLength,
 				Properties = item.Source.Properties is null
 					? null
 					: new Dictionary<string, JsonElement>(item.Source.Properties)
-			};
-
-			if (item.IsDatabase)
-			{
-				index.Database = entry;
-			}
-			else
-			{
-				index.Entries.Add(entry);
-			}
+			});
 		}
 
 		return index;
@@ -288,13 +279,11 @@ public sealed class SnapshotDraft : IAsyncDisposable
 		}
 	}
 
-	internal sealed class Item(SnapshotSource source, bool isDatabase, bool compress)
+	internal sealed class Item(SnapshotSource source)
 	{
 		public SnapshotSource Source { get; } = source;
 
-		public bool IsDatabase { get; } = isDatabase;
-
-		public bool Compress { get; } = compress;
+		public bool Compress { get; } = EntryCompression.ShouldCompress(source.Path);
 
 		public long Size { get; set; }
 

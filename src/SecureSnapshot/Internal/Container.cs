@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Text.Json;
 using SecureSnapshot.Cryptography;
 
 namespace SecureSnapshot.Internal;
@@ -10,6 +11,7 @@ internal static class Container
 	public const string ManifestEntry = "manifest.json";
 	public const string PayloadEntry = "payload.enc";
 	public const string ContentIndexEntry = "content.json";
+	public const string FilesPrefix = "files/";
 
 	private const int MaxOuterEntries = 8;
 	private const int MaxManifestBytes = 256 * 1024;
@@ -151,6 +153,7 @@ internal static class Container
 
 	public static async Task<ContentIndex> ReadIndex(
 		ZipArchive payload,
+		SnapshotFormat format,
 		long maxIndexBytes,
 		CancellationToken cancellationToken)
 	{
@@ -179,8 +182,63 @@ internal static class Container
 		}
 
 		index.Skipped ??= [];
+		TakeInSeparateEntry(index, format);
 
 		return index;
+	}
+
+	// The name of an entry inside an archive payload.
+	public static string EntryName(string path, SnapshotFormat format)
+	{
+		return path == format.SeparateEntry?.Path ? path : FilesPrefix + path;
+	}
+
+	public static byte[] SerializeIndex(ContentIndex index, SnapshotFormat format)
+	{
+		if (format.SeparateEntry is not { } separate)
+		{
+			return SnapshotJson.Serialize(index);
+		}
+
+		if (index.Properties?.ContainsKey(separate.IndexProperty) == true)
+		{
+			throw new InvalidOperationException(
+				$"The index property '{separate.IndexProperty}' belongs to the format's separate entry.");
+		}
+
+		var entry = index.Entries.Find(item => item.Path == separate.Path);
+		if (entry is null)
+		{
+			return SnapshotJson.Serialize(index);
+		}
+
+		return SnapshotJson.Serialize(new ContentIndex
+		{
+			Entries = [.. index.Entries.Where(item => !ReferenceEquals(item, entry))],
+			Skipped = index.Skipped,
+			Properties = new Dictionary<string, JsonElement>(index.Properties ?? [])
+			{
+				[separate.IndexProperty] = SnapshotJson.ToElement(entry)
+			}
+		});
+	}
+
+	private static void TakeInSeparateEntry(ContentIndex index, SnapshotFormat format)
+	{
+		if (format.SeparateEntry is not { } separate
+			|| index.Properties?.Remove(separate.IndexProperty, out var element) != true
+			|| element.ValueKind == JsonValueKind.Null)
+		{
+			return;
+		}
+
+		var entry = SnapshotJson.TryDeserialize<ContentEntry>(element);
+		if (entry?.Path != separate.Path)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The backup content index is not valid.");
+		}
+
+		index.Entries.Insert(0, entry);
 	}
 
 	private static async Task<byte[]?> ReadManifestBytes(ZipArchive outer, CancellationToken cancellationToken)

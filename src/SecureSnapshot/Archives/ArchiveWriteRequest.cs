@@ -9,8 +9,6 @@ public sealed class ArchiveWriteRequest
 
 	public IReadOnlyList<SnapshotSource> Files { get; init; } = [];
 
-	public SnapshotSource? Database { get; init; }
-
 	/// <summary>
 	/// Sources the application already knows it could not read, added to <see cref="ContentIndex.Skipped"/>.
 	/// </summary>

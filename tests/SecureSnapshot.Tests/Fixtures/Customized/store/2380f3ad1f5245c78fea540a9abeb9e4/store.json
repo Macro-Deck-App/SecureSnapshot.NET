@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "storeId": "2380f3ad-1f52-45c7-8fea-540a9abeb9e4",
+  "recoveryKeyId": "1911257360aa122086dabd0c6f2c4680",
+  "createdAt": "2027-01-01T01:43:26.337968+00:00",
+  "salt": "8DpipWJydHRM8wwujDQA0w==",
+  "nonce": "42g6kUNFWhOis0cO",
+  "ciphertext": "tFvixsJm2tcyr\u002BQYSMCzSkbhvrSJwYJlRZKAhE6Frmw=",
+  "tag": "njf4MCKrFsvp0G/smwOlnA=="
+}

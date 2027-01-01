@@ -8,8 +8,8 @@ namespace SecureSnapshot;
 /// </summary>
 /// <remarks>
 /// A source whose <see cref="Open"/> throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
-/// is recorded in <see cref="ContentIndex.Skipped"/> and the backup goes on without it. The database source is
-/// the exception: it must open, and its failure fails the backup.
+/// is recorded in <see cref="ContentIndex.Skipped"/> and the backup goes on without it, unless the source
+/// <see cref="IsRequired"/>.
 /// </remarks>
 public sealed class SnapshotSource
 {
@@ -29,9 +29,26 @@ public sealed class SnapshotSource
 	public Func<CancellationToken, ValueTask<Stream>> Open { get; }
 
 	/// <summary>
+	/// Whether the backup fails with the source's exception when it cannot be opened, instead of skipping it.
+	/// </summary>
+	public bool IsRequired { get; init; }
+
+	/// <summary>
 	/// Copied to <see cref="ContentEntry.Properties"/> of the entry this source becomes.
 	/// </summary>
 	public Dictionary<string, JsonElement>? Properties { get; init; }
+
+	internal static void EnsureDistinctPaths(IReadOnlyList<SnapshotSource> sources, string parameterName)
+	{
+		var seen = new HashSet<string>(StringComparer.Ordinal);
+		foreach (var source in sources)
+		{
+			if (!seen.Add(source.Path))
+			{
+				throw new ArgumentException($"'{source.Path}' is listed more than once.", parameterName);
+			}
+		}
+	}
 
 	public static SnapshotSource FromFile(
 		string path,

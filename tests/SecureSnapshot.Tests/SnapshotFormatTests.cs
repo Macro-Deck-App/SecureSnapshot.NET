@@ -39,20 +39,20 @@ public sealed class SnapshotFormatTests
 	public async Task The_same_key_bytes_in_two_formats_are_two_different_keys()
 	{
 		using var appKey = RecoveryKey.FromBytes(Formats.App, _keyBytes);
-		using var macroDeckKey = RecoveryKey.FromBytes(SnapshotFormat.MacroDeck, _keyBytes);
+		using var otherKey = RecoveryKey.FromBytes(Formats.Other, _keyBytes);
 
 		using var archive = new MemoryStream();
 		await BackupArchive.WriteAsync(archive,
 			new ArchiveWriteRequest { Manifest = new BackupManifest(), Files = [Sources.Of("a.txt", "a")] },
 			appKey);
 		archive.Position = 0;
-		var error = Assert.ThrowsAsync<SecureSnapshotException>(() => BackupArchive.VerifyAsync(archive, macroDeckKey));
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(() => BackupArchive.VerifyAsync(archive, otherKey));
 
 		await Assert.MultipleAsync(() =>
 		{
-			Assert.That(appKey.Id, Is.Not.EqualTo(macroDeckKey.Id));
+			Assert.That(appKey.Id, Is.Not.EqualTo(otherKey.Id));
 			Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.WrongKey));
-			Assert.That(RecoveryKey.TryParse(SnapshotFormat.MacroDeck, appKey.Export(), out _, out _), Is.False);
+			Assert.That(RecoveryKey.TryParse(Formats.Other, appKey.Export(), out _, out _), Is.False);
 
 			return Task.CompletedTask;
 		});
@@ -81,7 +81,7 @@ public sealed class SnapshotFormatTests
 			using var store = new SnapshotStore(new LocalStorageProvider(Path.Combine(root, "storage")),
 				Formats.App,
 				Path.Combine(root, "work"));
-			using var key = RecoveryKey.Generate(SnapshotFormat.MacroDeck);
+			using var key = RecoveryKey.Generate(Formats.Other);
 
 			Assert.ThrowsAsync<ArgumentException>(() => store.CollectGarbageAsync(key));
 		}
@@ -99,8 +99,6 @@ public sealed class SnapshotFormatTests
 	[TestCase("1App")]
 	[TestCase("My-App")]
 	[TestCase("Mÿapp")]
-	[TestCase("MacroDeck")]
-	[TestCase("macrodeck")]
 	public void An_invalid_name_is_refused(string name)
 	{
 		Assert.Throws<ArgumentException>(() => SnapshotFormat.Create(name, ".snapshot"));
@@ -115,10 +113,54 @@ public sealed class SnapshotFormatTests
 		Assert.Throws<ArgumentException>(() => SnapshotFormat.Create("TestApp", extension));
 	}
 
-	[Test]
-	public void Formats_with_the_same_name_and_extension_are_equal()
+	[TestCase("ABC", null)]
+	[TestCase("ABCDE", null)]
+	[TestCase("AB\u00C4D", null)]
+	[TestCase(null, "")]
+	[TestCase(null, "lower1")]
+	[TestCase(null, "WITH-DASH")]
+	[TestCase(null, "LONGERTHANTWENTYCHARS")]
+	public void An_invalid_magic_or_key_prefix_is_refused(string? magic, string? keyTextPrefix)
 	{
-		Assert.That(SnapshotFormat.Create("TestApp", ".SNAPSHOT"), Is.EqualTo(Formats.App));
-		Assert.That(SnapshotFormat.Create("testapp", ".snapshot"), Is.Not.EqualTo(Formats.App));
+		Assert.Throws<ArgumentException>(() => SnapshotFormat.Create(new SnapshotFormatOptions
+		{
+			Name = "TestApp",
+			SnapshotExtension = ".snapshot",
+			StreamMagic = magic,
+			KeyTextPrefix = keyTextPrefix
+		}));
+	}
+
+	[TestCase("../main.db", "main")]
+	[TestCase("files/main.db", "main")]
+	[TestCase("content.json", "main")]
+	[TestCase("manifest.json", "main")]
+	[TestCase("main.db", "")]
+	[TestCase("main.db", "entries")]
+	[TestCase("main.db", "Skipped")]
+	public void A_separate_entry_that_would_collide_with_the_format_is_refused(string path, string indexProperty)
+	{
+		Assert.Throws<ArgumentException>(() => SnapshotFormat.Create(new SnapshotFormatOptions
+		{
+			Name = "TestApp",
+			SnapshotExtension = ".snapshot",
+			SeparateEntry = new SeparateEntry(path, indexProperty)
+		}));
+	}
+
+	[Test]
+	public void Formats_are_equal_only_when_every_constant_is()
+	{
+		var options = new SnapshotFormatOptions { Name = "TestApp", SnapshotExtension = ".SNAPSHOT" };
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(SnapshotFormat.Create(options), Is.EqualTo(Formats.App));
+			Assert.That(SnapshotFormat.Create("testapp", ".snapshot"), Is.Not.EqualTo(Formats.App));
+			Assert.That(SnapshotFormat.Create(options with { StreamMagic = "ABCD" }), Is.Not.EqualTo(Formats.App));
+			Assert.That(SnapshotFormat.Create(options with { KeyTextPrefix = "KEY" }), Is.Not.EqualTo(Formats.App));
+			Assert.That(SnapshotFormat.Create(options with { SeparateEntry = new SeparateEntry("a", "b") }),
+				Is.Not.EqualTo(Formats.App));
+		});
 	}
 }

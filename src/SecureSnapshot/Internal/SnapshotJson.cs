@@ -4,7 +4,7 @@ using SecureSnapshot.Store;
 
 namespace SecureSnapshot.Internal;
 
-// The options Macro Deck writes its backup documents with: camelCase, indented, case-insensitive on read.
+// Part of the format: see docs/format.md for how documents are written and read.
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
 	PropertyNameCaseInsensitive = true,
 	AllowTrailingCommas = true,
@@ -12,6 +12,7 @@ namespace SecureSnapshot.Internal;
 	UseStringEnumConverter = true)]
 [JsonSerializable(typeof(BackupManifest))]
 [JsonSerializable(typeof(ContentIndex))]
+[JsonSerializable(typeof(ContentEntry))]
 [JsonSerializable(typeof(StoreDocument))]
 internal sealed partial class SnapshotJson : JsonSerializerContext
 {
@@ -26,6 +27,24 @@ internal sealed partial class SnapshotJson : JsonSerializerContext
 		{
 			return null;
 		}
+	}
+
+	public static T? TryDeserialize<T>(JsonElement element)
+		where T : class
+	{
+		try
+		{
+			return (T?)element.Deserialize(typeof(T), Default);
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+
+	public static JsonElement ToElement<T>(T value)
+	{
+		return JsonSerializer.SerializeToElement(value, typeof(T), Default);
 	}
 
 	public static byte[] Serialize<T>(T value)

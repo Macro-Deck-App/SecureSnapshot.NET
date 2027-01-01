@@ -76,13 +76,11 @@ public class SnapshotStoreTests
 	}
 
 	[Test]
-	public async Task The_database_application_fields_and_skipped_sources_come_back()
+	public async Task Application_fields_and_skipped_sources_come_back()
 	{
-		var database = RandomNumberGenerator.GetBytes(10_000);
 		var request = new SnapshotRequest
 		{
 			Manifest = new BackupManifest { Properties = Json.Properties(("trigger", "Manual")) },
-			Database = Sources.Of("ignored.db", database),
 			Files = [Sources.Of("a.json", "a"), Sources.Unreadable("locked.json")],
 			CompleteIndex = index => index.Properties = Json.Properties(("schema", "42"))
 		};
@@ -96,19 +94,28 @@ public class SnapshotStoreTests
 		await using var content = await _store.OpenSnapshotAsync(snapshot.StorageId, _key);
 		var target = Path.Combine(_root, "restored");
 		await content.ExtractAsync(target);
-		var restoredDatabase = await File.ReadAllBytesAsync(Path.Combine(target, "db", "database.db"));
 		var restoredFile = await File.ReadAllTextAsync(Path.Combine(target, "a.json"));
 
 		Assert.Multiple(() =>
 		{
-			Assert.That(restoredDatabase, Is.EqualTo(database));
 			Assert.That(restoredFile, Is.EqualTo("a"));
-			Assert.That(content.Index.Database!.Path, Is.EqualTo(ContentIndex.DatabasePath));
 			Assert.That(content.Index.Skipped.Single().Path, Is.EqualTo("locked.json"));
 			Assert.That(content.Index.Properties!["schema"].GetString(), Is.EqualTo("42"));
 			Assert.That(content.Manifest.Properties!["trigger"].GetString(), Is.EqualTo("Manual"));
 			Assert.That(snapshot.StorageId, Does.EndWith(".snapshot"));
 		});
+	}
+
+	[Test]
+	public void A_required_source_that_cannot_be_opened_fails_the_snapshot()
+	{
+		var request = new SnapshotRequest
+		{
+			Manifest = new BackupManifest(),
+			Files = [Sources.Of("a.json", "a"), Sources.Unreadable("main.db", true)]
+		};
+
+		Assert.ThrowsAsync<IOException>(() => _store.PrepareSnapshotAsync(request, _key));
 	}
 
 	[Test]

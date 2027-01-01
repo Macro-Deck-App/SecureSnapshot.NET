@@ -14,9 +14,9 @@ internal static class Sources
 		return Of(path, Encoding.UTF8.GetBytes(content));
 	}
 
-	public static SnapshotSource Unreadable(string path)
+	public static SnapshotSource Unreadable(string path, bool isRequired = false)
 	{
-		return new SnapshotSource(path, _ => throw new IOException("locked"));
+		return new SnapshotSource(path, _ => throw new IOException("locked")) { IsRequired = isRequired };
 	}
 
 	public static async Task<byte[]> ReadAll(Stream stream)

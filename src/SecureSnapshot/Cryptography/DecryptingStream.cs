@@ -10,7 +10,8 @@ namespace SecureSnapshot.Cryptography;
 /// Every segment is authenticated before any of its plaintext is returned. A stream that ends without a
 /// final-flagged segment, has a segment removed, reordered or appended, or ends inside a segment throws
 /// <see cref="SecureSnapshotException"/> instead of reaching its end. Only a read that returns 0 proves
-/// the whole stream authentic; plaintext returned before that may be followed by an exception.
+/// the whole stream authentic; plaintext returned before that may be followed by an exception. After an
+/// exception every further read throws as well.
 /// </remarks>
 public sealed class DecryptingStream : Stream
 {
@@ -28,6 +29,8 @@ public sealed class DecryptingStream : Stream
 	private int _carry = -1;
 	private uint _segment;
 	private bool _finished;
+	private bool _disposed;
+	private Exception? _failure;
 
 	internal DecryptingStream(
 		Stream source,
@@ -45,7 +48,7 @@ public sealed class DecryptingStream : Stream
 		_plaintext = new byte[header.ChunkSize];
 	}
 
-	public override bool CanRead => true;
+	public override bool CanRead => !_disposed;
 
 	public override bool CanSeek => false;
 
@@ -66,6 +69,9 @@ public sealed class DecryptingStream : Stream
 
 	public override int Read(Span<byte> buffer)
 	{
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		ThrowIfFailed();
+
 		if (buffer.IsEmpty)
 		{
 			return 0;
@@ -106,6 +112,7 @@ public sealed class DecryptingStream : Stream
 	{
 		if (disposing)
 		{
+			_disposed = true;
 			_cipher.Dispose();
 			CryptographicOperations.ZeroMemory(_plaintext);
 
@@ -118,6 +125,20 @@ public sealed class DecryptingStream : Stream
 		base.Dispose(disposing);
 	}
 
+	private void ThrowIfFailed()
+	{
+		// What follows a failed read cannot be placed in the stream any more, so going on must never reach an end.
+		if (_failure is SecureSnapshotException failure)
+		{
+			throw new SecureSnapshotException(failure.Error, failure.Message, failure);
+		}
+
+		if (_failure is not null)
+		{
+			throw new IOException("The encrypted stream could not be read before.", _failure);
+		}
+	}
+
 	private bool FillNextSegment()
 	{
 		if (_finished)
@@ -125,6 +146,19 @@ public sealed class DecryptingStream : Stream
 			return false;
 		}
 
+		try
+		{
+			return DecryptNextSegment();
+		}
+		catch (Exception e)
+		{
+			_failure = e;
+			throw;
+		}
+	}
+
+	private bool DecryptNextSegment()
+	{
 		var read = 0;
 		if (_carry >= 0)
 		{

@@ -92,6 +92,14 @@ read from. `RecoveryKey.TryParse` reads a key the user typed in. When something 
 `SecureSnapshotException` whose `Error` says what: a wrong key, damaged or truncated data, an unsupported
 version, content over a limit, or an unsafe path.
 
+A backup made on Linux or macOS can hold names Windows does not allow, such as `log 12:30.txt`. It opens there,
+but `ExtractAsync` refuses a colon before it writes anything and fails at a `?` or `*` when it gets to that
+entry. Pass a function that gives such entries another name, or null to leave them out:
+
+```csharp
+await content.ExtractAsync(restoreDirectory, null, entry => entry.Path.Replace(':', '_').Replace('?', '_'));
+```
+
 The manifest is stored in plaintext so a backup can be listed without its key. Only put fields there the
 storage may see. Fields you add to the index or to entries are encrypted.
 

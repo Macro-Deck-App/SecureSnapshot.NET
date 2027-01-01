@@ -14,12 +14,12 @@ namespace SecureSnapshot;
 public sealed class SnapshotSource
 {
 	/// <exception cref="ArgumentException">
-	/// The path is not a <see cref="SafePaths.IsSafeEntryPath">safe entry path</see> or holds half of a surrogate
-	/// pair, which a Windows file name can.
+	/// The path is not relative, has an empty, . or .. segment, a backslash, a NUL or a drive, or holds half of a
+	/// surrogate pair, which a Windows file name can.
 	/// </exception>
 	public SnapshotSource(string path, Func<CancellationToken, ValueTask<Stream>> open)
 	{
-		if (!SafePaths.IsSafeEntryPath(path))
+		if (!SafePaths.IsRelativeEntryPath(path))
 		{
 			throw new ArgumentException($"'{path}' is not a safe relative entry path.", nameof(path));
 		}

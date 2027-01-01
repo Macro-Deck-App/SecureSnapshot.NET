@@ -13,6 +13,13 @@ public static class SafePaths
 	/// </summary>
 	public static bool IsSafeEntryPath(string? path)
 	{
+		return IsRelativeEntryPath(path) && !(OperatingSystem.IsWindows() && path!.Contains(':'));
+	}
+
+	// The same check on every system, so a backup opens wherever it was made. It does not say that the name can
+	// be written here: IsSafeEntryPath and ResolveInside do.
+	internal static bool IsRelativeEntryPath(string? path)
+	{
 		if (string.IsNullOrEmpty(path) || path.Contains('\0') || Path.IsPathRooted(path) || path.Contains('\\'))
 		{
 			return false;
@@ -27,7 +34,7 @@ public static class SafePaths
 		foreach (var range in characters.Split('/'))
 		{
 			var segment = characters[range];
-			if (segment is "" or "." or ".." || OperatingSystem.IsWindows() && segment.Contains(':'))
+			if (segment is "" or "." or "..")
 			{
 				return false;
 			}

@@ -26,7 +26,9 @@ public sealed class ContentIndex
 public sealed class ContentEntry
 {
 	/// <summary>
-	/// Relative path with forward slashes, checked by <see cref="SafePaths.IsSafeEntryPath"/> before anything is restored.
+	/// Relative path with forward slashes, without an empty, . or .. segment. It can hold a name this system does
+	/// not allow, such as one with a colon on Windows, so turn it into a file path only with
+	/// <see cref="SafePaths.ResolveInside"/>.
 	/// </summary>
 	public string Path { get; set; } = string.Empty;
 

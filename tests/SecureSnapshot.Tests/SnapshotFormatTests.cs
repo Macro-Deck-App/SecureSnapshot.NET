@@ -36,6 +36,19 @@ public sealed class SnapshotFormatTests
 	}
 
 	[Test]
+	public void A_separate_entry_with_a_colon_is_the_same_format_on_every_system()
+	{
+		var options = new SnapshotFormatOptions
+		{
+			Name = "TestApp",
+			SnapshotExtension = ".snapshot",
+			SeparateEntry = new SeparateEntry("data/main:db", "database")
+		};
+
+		Assert.That(SnapshotFormat.Create(options).SeparateEntry!.Path, Is.EqualTo("data/main:db"));
+	}
+
+	[Test]
 	public async Task The_same_key_bytes_in_two_formats_are_two_different_keys()
 	{
 		using var appKey = RecoveryKey.FromBytes(Formats.App, _keyBytes);

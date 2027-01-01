@@ -94,6 +94,74 @@ public class ArchiveEdgeCaseTests
 		});
 	}
 
+	[Test]
+	public async Task A_name_with_a_colon_opens_everywhere_and_is_never_written_as_a_stream()
+	{
+		var archive = await Write([Sources.Of("log", "log"), Sources.Of("log:12.txt", "with colon")]);
+		await BackupArchive.VerifyAsync(new MemoryStream(archive), _key);
+		await using var content = await Open(archive);
+		var target = Path.Combine(_work, "restored");
+
+		if (OperatingSystem.IsWindows())
+		{
+			var exception = Assert.ThrowsAsync<SecureSnapshotException>(() => content.ExtractAsync(target));
+			Assert.Multiple(() =>
+			{
+				Assert.That(exception!.Error, Is.EqualTo(SecureSnapshotError.UnsafePath));
+				Assert.That(Directory.Exists(target), Is.False);
+			});
+		}
+		else
+		{
+			await content.ExtractAsync(target);
+			Assert.That(await File.ReadAllTextAsync(Path.Combine(target, "log:12.txt")), Is.EqualTo("with colon"));
+		}
+	}
+
+	[Test]
+	public async Task Entries_are_restored_under_the_names_the_application_gives_or_left_out()
+	{
+		var archive = await Write([
+			Sources.Of("log:12.txt", "renamed"), Sources.Of("keep.txt", "kept"), Sources.Of("drop:me", "dropped")
+		]);
+		await using var content = await Open(archive);
+		var target = Path.Combine(_work, "restored");
+
+		await content.ExtractAsync(target,
+			null,
+			entry => entry.Path == "drop:me" ? null : entry.Path.Replace(':', '_'));
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(Directory.GetFiles(target).Select(Path.GetFileName),
+				Is.EquivalentTo(new[] { "log_12.txt", "keep.txt" }));
+			Assert.That(File.ReadAllText(Path.Combine(target, "log_12.txt")), Is.EqualTo("renamed"));
+			Assert.That(File.ReadAllText(Path.Combine(target, "keep.txt")), Is.EqualTo("kept"));
+		});
+	}
+
+	[TestCase("../outside")]
+	[TestCase("/outside")]
+	[TestCase("C:/outside")]
+	[TestCase("")]
+	[TestCase("a.txt")]
+	[TestCase("a.txt/b")]
+	public async Task A_new_name_that_leaves_the_directory_or_collides_is_refused_before_writing(string renamed)
+	{
+		var archive = await Write([Sources.Of("a.txt", "a"), Sources.Of("bb:c", "b")]);
+		await using var content = await Open(archive);
+		var target = Path.Combine(_work, "restored");
+
+		var exception = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> content.ExtractAsync(target, null, entry => entry.Path == "bb:c" ? renamed : entry.Path));
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(exception!.Error, Is.EqualTo(SecureSnapshotError.UnsafePath));
+			Assert.That(Directory.Exists(target), Is.False);
+		});
+	}
+
 	[TestCase("a", "a/b")]
 	[TestCase("x/a/b/c", "x/a")]
 	public void A_path_that_is_both_a_file_and_a_folder_is_refused_when_writing(string first, string second)

@@ -113,6 +113,13 @@ public class LocalStorageProviderTests
 		});
 	}
 
+	[Test]
+	[Platform("Win")]
+	public void A_storage_id_with_a_colon_is_refused_on_windows()
+	{
+		Assert.That(StorageIds.IsValid("folder/file:stream"), Is.False);
+	}
+
 	[TestCase("line\nbreak")]
 	[TestCase("folder/\u001b[2Jname")]
 	public void A_storage_id_with_control_characters_is_refused(string storageId)

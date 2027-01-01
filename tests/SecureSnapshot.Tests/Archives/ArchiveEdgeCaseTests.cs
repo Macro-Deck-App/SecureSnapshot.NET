@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecureSnapshot.Archives;
@@ -282,6 +283,114 @@ public class ArchiveEdgeCaseTests
 		}
 
 		return read;
+	}
+
+	[TestCase("entries")]
+	[TestCase("skipped")]
+	[TestCase("somethingElse")]
+	public void An_index_of_countless_empty_values_is_refused_for_their_number(string property)
+	{
+		var limits = SnapshotLimits.Default with { MaxEntries = 10 };
+		var values = string.Join(',', Enumerable.Repeat("{}", 10_000));
+		var archive = ForeignArchive.Build(_key, $$"""{"{{property}}":[{{values}}]}""");
+
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> BackupArchive.OpenAsync(new MemoryStream(archive), _key, _work, limits));
+
+		Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.TooLarge));
+	}
+
+	[Test]
+	public void A_payload_of_more_files_than_entries_allowed_is_refused()
+	{
+		var limits = SnapshotLimits.Default with { MaxEntries = 10 };
+		var archive = ForeignArchive.Build(_key,
+			"""{"entries":[]}""",
+			[.. Enumerable.Range(0, 12).Select(i => ($"files/{i}", Array.Empty<byte>()))]);
+
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> BackupArchive.OpenAsync(new MemoryStream(archive), _key, _work, limits));
+
+		Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.TooLarge));
+	}
+
+	[Test]
+	public async Task An_endless_stream_is_refused_at_the_archive_limit()
+	{
+		var limits = SnapshotLimits.Default with { MaxArchiveBytes = 1_000 };
+		var archive = await Write([Sources.Of("a.bin", RandomNumberGenerator.GetBytes(3 << 20))]);
+
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(()
+			=> BackupArchive.VerifyAsync(new AwkwardStream(new MemoryStream(archive), 50_000), _key, limits));
+
+		Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.TooLarge));
+	}
+
+	[Test]
+	public async Task A_key_disposed_during_the_write_does_not_change_what_the_archive_is_encrypted_with()
+	{
+		Assert.That(RecoveryKey.TryParse(Formats.App, _key.Export(), out var writing, out _), Is.True);
+		using var buffer = new MemoryStream();
+		using var destination = new DisposingStream(buffer, writing!);
+
+		await BackupArchive.WriteAsync(destination, Request([Sources.Of("a.txt", "a")]), writing!);
+
+		Assert.That(await ReadAll(buffer.ToArray()), Is.EqualTo(new Dictionary<string, string> { ["a.txt"] = "a" }));
+	}
+
+	[Test]
+	[Platform(Exclude = "Win")]
+	[UnsupportedOSPlatform("windows")]
+	public async Task The_decrypted_payload_is_readable_by_this_user_only()
+	{
+		await using var content = await Open(await Write([Sources.Of("a.txt", "a")]));
+
+		var modes = Directory.GetFiles(_work).Select(path => File.GetUnixFileMode(path));
+
+		Assert.That(modes, Is.EqualTo(new[] { UnixFileMode.UserRead | UnixFileMode.UserWrite }));
+	}
+
+	// Disposes the key with the first byte that reaches the destination.
+	private sealed class DisposingStream(Stream inner, RecoveryKey key) : Stream
+	{
+		public override bool CanRead => false;
+
+		public override bool CanSeek => false;
+
+		public override bool CanWrite => true;
+
+		public override long Length => throw new NotSupportedException();
+
+		public override long Position
+		{
+			get => throw new NotSupportedException();
+			set => throw new NotSupportedException();
+		}
+
+		public override void Write(byte[] buffer, int offset, int count)
+		{
+			key.Dispose();
+			inner.Write(buffer, offset, count);
+		}
+
+		public override void Flush()
+		{
+		}
+
+		public override int Read(byte[] buffer, int offset, int count)
+		{
+			throw new NotSupportedException();
+		}
+
+		public override long Seek(long offset, SeekOrigin origin)
+		{
+			throw new NotSupportedException();
+		}
+
+		public override void SetLength(long value)
+		{
+			throw new NotSupportedException();
+		}
 	}
 
 	private async Task AssertUnusable(byte[] archive)

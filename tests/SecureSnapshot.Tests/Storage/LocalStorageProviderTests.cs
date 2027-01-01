@@ -113,6 +113,66 @@ public class LocalStorageProviderTests
 		});
 	}
 
+	[TestCase("line\nbreak")]
+	[TestCase("folder/\u001b[2Jname")]
+	public void A_storage_id_with_control_characters_is_refused(string storageId)
+	{
+		Assert.ThrowsAsync<ArgumentException>(() => _storage.OpenReadAsync(storageId));
+	}
+
+	[Test]
+	public async Task A_link_below_the_root_is_not_followed([Values("store/", "store/objects/")] string linked)
+	{
+		await Write("store/objects/one", [1]);
+		var folder = Path.Combine(_root, linked.TrimEnd('/').Replace('/', Path.DirectorySeparatorChar));
+		var target = Path.Combine(_root, "elsewhere");
+		Directory.Move(folder, target);
+		Directory.CreateSymbolicLink(folder, target);
+
+		Assert.Multiple(() =>
+		{
+			Assert.ThrowsAsync<IOException>(() => List("store/objects/"));
+			Assert.ThrowsAsync<IOException>(() => _storage.ListPrefixesAsync(linked).ToListAsync().AsTask());
+			Assert.ThrowsAsync<IOException>(() => Read("store/objects/one"));
+			Assert.ThrowsAsync<IOException>(() => Write("store/objects/two", [2]));
+			Assert.ThrowsAsync<IOException>(() => _storage.DeleteAsync("store/objects/one"));
+			Assert.That(Directory.GetFiles(target, "*", SearchOption.AllDirectories), Has.Length.EqualTo(1));
+		});
+	}
+
+	[Test]
+	public async Task A_linked_staging_directory_is_not_emptied()
+	{
+		var elsewhere = Path.Combine(_root, "elsewhere");
+		Directory.CreateDirectory(elsewhere);
+		await File.WriteAllBytesAsync(Path.Combine(elsewhere, "file"), [1]);
+		Directory.CreateSymbolicLink(Path.Combine(_root, LocalStorageProvider.DefaultStagingDirectoryName), elsewhere);
+
+		Assert.Multiple(() =>
+		{
+			Assert.Throws<IOException>(() => _storage.RemoveIncompleteWrites());
+			Assert.That(Directory.GetFiles(elsewhere), Has.Length.EqualTo(1));
+		});
+	}
+
+	[Test]
+	public async Task The_root_itself_may_be_a_link()
+	{
+		await Write("store/one", [1]);
+		var link = _root + "-link";
+		Directory.CreateSymbolicLink(link, _root);
+		try
+		{
+			var storage = new LocalStorageProvider(link);
+
+			Assert.That(await storage.ListAsync("store/").ToListAsync(), Has.Count.EqualTo(1));
+		}
+		finally
+		{
+			Directory.Delete(link);
+		}
+	}
+
 	[Test]
 	public async Task Deleting_removes_the_object_and_the_folders_it_leaves_empty()
 	{

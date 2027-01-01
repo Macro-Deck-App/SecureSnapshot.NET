@@ -314,6 +314,94 @@ public class StoreEdgeCaseTests
 		}
 	}
 
+	[TestCase("/snapshots/")]
+	[TestCase("/objects/")]
+	public async Task A_read_that_ends_early_never_gets_anything_deleted(string folder)
+	{
+		var snapshot = await Snapshot(Sources.Of("a.txt", "content"));
+		var before = Files("objects").Concat(Files("snapshots")).ToList();
+
+		_storage.CutRead = id => id.Contains(folder);
+		if (folder == "/snapshots/")
+		{
+			Assert.ThrowsAsync<EndOfStreamException>(() => _store.CollectGarbageAsync(_key));
+			Assert.ThrowsAsync<EndOfStreamException>(() => _store.CollectGarbageAsync(null));
+		}
+		else
+		{
+			Assert.ThrowsAsync<EndOfStreamException>(() => _store.VerifySnapshotAsync(snapshot.StorageId, _key));
+		}
+
+		_storage.CutRead = null;
+
+		Assert.That(Files("objects").Concat(Files("snapshots")), Is.EquivalentTo(before));
+		await AssertOnlyIntact(snapshot);
+	}
+
+	[Test]
+	public async Task A_store_folder_that_links_elsewhere_gets_nothing_there_deleted()
+	{
+		await Snapshot(Sources.Of("a.txt", "content"));
+		var objects = Path.GetDirectoryName(Files("objects").Single())!;
+		var elsewhere = Path.Combine(_root, "elsewhere");
+		Directory.Move(objects, elsewhere);
+		var foreign = Path.Combine(elsewhere, new string('a', 64));
+		await File.WriteAllTextAsync(foreign, "not part of any backup");
+		Directory.CreateSymbolicLink(objects, elsewhere);
+
+		Assert.ThrowsAsync<IOException>(() => _store.CollectGarbageAsync(_key));
+
+		Assert.That(Directory.GetFiles(elsewhere), Has.Length.EqualTo(2));
+	}
+
+	[Test]
+	public async Task Removing_an_empty_store_keeps_files_that_are_not_part_of_it()
+	{
+		var snapshot = await Snapshot(Sources.Of("a.txt", "content"));
+		var foreign = new[]
+		{
+			Path.Combine(Path.GetDirectoryName(Files("objects").Single())!, "holiday.jpg"),
+			Path.Combine(Directory.GetDirectories(Path.Combine(StorageRoot, "store")).Single(), "notes.txt")
+		};
+		foreach (var path in foreign)
+		{
+			await File.WriteAllTextAsync(path, "someone else's");
+		}
+
+		await _store.DeleteSnapshotAsync(snapshot.StorageId);
+		var first = await _store.CollectGarbageAsync(_key);
+		var second = await _store.CollectGarbageAsync(_key);
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(first.RemovedStores, Is.EqualTo(new[] { snapshot.StoreId }));
+			Assert.That(second.RemovedStores, Is.Empty);
+			Assert.That(foreign, Has.All.Matches<string>(File.Exists));
+			Assert.That(Files("objects"), Is.EqualTo(new[] { foreign[0] }));
+		});
+	}
+
+	[Test]
+	public async Task A_listing_is_refused_once_its_manifests_exceed_the_limit_together()
+	{
+		var first = await Snapshot(Sources.Of("a.txt", "a"));
+		var limits = SnapshotLimits.Default with { MaxListedManifestBytes = 400 };
+		using var limited = new SnapshotStore(_storage,
+			Formats.App,
+			Path.Combine(_root, "work"),
+			new SnapshotStoreOptions { Limits = limits });
+
+		var one = await limited.ListSnapshotsAsync();
+		await Snapshot(Sources.Of("b.txt", "b"));
+		var error = Assert.ThrowsAsync<SecureSnapshotException>(() => limited.ListSnapshotsAsync());
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(one.Select(snapshot => snapshot.StorageId), Is.EqualTo(new[] { first.StorageId }));
+			Assert.That(error.Error, Is.EqualTo(SecureSnapshotError.TooLarge));
+		});
+	}
+
 	[Test]
 	public async Task Two_snapshots_from_one_manifest_do_not_replace_each_other()
 	{

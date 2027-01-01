@@ -11,6 +11,9 @@ internal sealed class FaultyStorage(IStorageProvider inner) : IStorageProvider
 
 	public Func<string, bool>? FailDelete { get; set; }
 
+	// Cuts every read of a matching object short, as a lost connection does without an error.
+	public Func<string, bool>? CutRead { get; set; }
+
 	public IAsyncEnumerable<StorageObject> ListAsync(string prefix, CancellationToken cancellationToken = default)
 	{
 		return inner.ListAsync(prefix, cancellationToken);
@@ -21,11 +24,25 @@ internal sealed class FaultyStorage(IStorageProvider inner) : IStorageProvider
 		return inner.ListPrefixesAsync(prefix, cancellationToken);
 	}
 
-	public Task<Stream?> OpenReadAsync(string storageId, CancellationToken cancellationToken = default)
+	public async Task<Stream?> OpenReadAsync(string storageId, CancellationToken cancellationToken = default)
 	{
-		return FailRead?.Invoke(storageId) == true
-			? throw new IOException("The storage is not reachable.")
-			: inner.OpenReadAsync(storageId, cancellationToken);
+		if (FailRead?.Invoke(storageId) == true)
+		{
+			throw new IOException("The storage is not reachable.");
+		}
+
+		var stream = await inner.OpenReadAsync(storageId, cancellationToken);
+		if (stream is null || CutRead?.Invoke(storageId) != true)
+		{
+			return stream;
+		}
+
+		await using (stream)
+		{
+			var bytes = await Sources.ReadAll(stream);
+
+			return new MemoryStream(bytes[..(bytes.Length / 2)], false);
+		}
 	}
 
 	public Task<StorageObject> WriteAsync(StorageWriteRequest request, CancellationToken cancellationToken = default)

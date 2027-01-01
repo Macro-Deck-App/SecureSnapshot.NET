@@ -133,8 +133,8 @@ and is kept.
 
 Every path is checked before anything is read: it must be relative, use `/`, contain no empty, `.` or `..`
 segment, no backslash, no NUL and no drive, and on Windows no `:`. Paths must be unique, the separate
-entry included. Sizes must not be negative or exceed the entry limit. An index that breaks any of this is refused
-as a whole.
+entry included, and no path may be a folder of another one. Sizes must not be negative or exceed the entry limit.
+An index that breaks any of this is refused as a whole.
 
 ## Archive
 
@@ -211,7 +211,7 @@ been read.
 A snapshot file is a container whose payload is encrypted under the snapshot key and is a ZIP file holding
 only `content.json`. Store entries record `contentId` and `storedLength`, the length the object had when the
 snapshot was made. A content id that is not 64 lowercase hex characters is refused, because it names a
-storage object.
+storage object. An index that gives one content id two sizes is refused as damaged.
 
 ### Writing a snapshot
 
@@ -230,17 +230,20 @@ A failure before the last step leaves no snapshot and only unreferenced objects 
 
 Only what is proven unusable or unreferenced is deleted:
 
-- a snapshot file whose manifest cannot be read, since it can never be opened,
-- a store without any snapshot, with its objects and documents,
+- a snapshot file without a readable manifest, since it can never be opened. That is decided on a complete copy:
+  a read that returns fewer bytes than the storage lists is an error and deletes nothing,
+- a store without any snapshot, with its objects and documents. Other files in its folder stay,
 - an object that no snapshot of the store refers to, but only when every snapshot of that store was
   decrypted. While one cannot be decrypted, what it refers to is unknown and nothing is deleted.
 
 ### Verification
 
-Verifying a snapshot reads every object it refers to and authenticates it. An object that is missing is
+Verifying a snapshot reads every object it refers to and authenticates it. A snapshot whose index would be refused
+when opening it is reported as unreadable, one over the limits is an error. An object that is missing is
 reported. One that fails authentication is read a second time, and if it fails again it is reported and
 deleted, so the next snapshot stores the content again instead of trusting a damaged object. Other snapshots
-that refer to it are reported as affected. A storage that cannot be read deletes and reports nothing.
+that refer to it are reported as affected. A storage that cannot be read, or returns less than it lists, deletes
+and reports nothing.
 
 ## Limits
 
@@ -252,12 +255,18 @@ defaults:
 | Entries in an index | 200,000 |
 | One entry | 2 GiB |
 | Archive payload, and the plaintext it decrypts to | 32 GiB |
+| Content of one snapshot in a store | none, set by the application |
 | Content index | 64 MiB |
+| JSON values in an index | 12 per allowed entry, and 4096 more |
 | Manifest | 256 KiB |
+| Manifests in one listing of a storage | 32 MiB |
 | Store document | 64 KiB |
 
-A writer with the same limits refuses what a reader would refuse. It also refuses a path that is a file and a
-folder of another entry at once, and a manifest or index that would read back with other values than it was
+The values of an index and the entries of a ZIP file are counted on the raw bytes before anything is built from
+them, and what a ZIP file declares about itself is not used for that. A payload may hold as many files as an index
+may list, a snapshot file only its index.
+
+A writer with the same limits refuses what a reader would refuse. It also refuses a manifest or index that would read back with other values than it was
 written with, for example because an application's own property has the name of one above. An archive that was
 not finished has no final segment in its payload and fails authentication.
 

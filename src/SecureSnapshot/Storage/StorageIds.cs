@@ -4,12 +4,12 @@ public static class StorageIds
 {
 	public static bool IsValid(string storageId)
 	{
-		return SafePaths.IsSafeEntryPath(storageId);
+		return SafePaths.IsSafeEntryPath(storageId) && !storageId.Any(char.IsControl);
 	}
 
 	public static bool IsValidPrefix(string prefix)
 	{
-		return prefix.Length == 0 || prefix.EndsWith('/') && SafePaths.IsSafeEntryPath(prefix[..^1]);
+		return prefix.Length == 0 || prefix.EndsWith('/') && IsValid(prefix[..^1]);
 	}
 
 	internal static void EnsureValid(string storageId)

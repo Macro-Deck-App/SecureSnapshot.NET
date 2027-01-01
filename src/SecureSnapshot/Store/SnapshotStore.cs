@@ -66,20 +66,30 @@ public sealed class SnapshotStore : IDisposable
 	/// <summary>
 	/// Lists the snapshots of every store, whichever key they belong to, with their unauthenticated manifests.
 	/// </summary>
+	/// <exception cref="SecureSnapshotException">
+	/// <see cref="SecureSnapshotError.TooLarge"/> when the manifests exceed
+	/// <see cref="SnapshotLimits.MaxListedManifestBytes"/> together.
+	/// </exception>
 	public async Task<IReadOnlyList<StoredSnapshot>> ListSnapshotsAsync(CancellationToken cancellationToken = default)
 	{
 		await _gate.WaitAsync(cancellationToken);
 		try
 		{
 			var snapshots = new List<StoredSnapshot>();
+			var manifestBytes = 0L;
 			foreach (var store in await ListStores(cancellationToken))
 			{
 				foreach (var file in await ListSnapshotFiles(store.Prefix, cancellationToken))
 				{
-					snapshots.Add(new StoredSnapshot(file.StorageId,
-						store.StoreId,
-						file.Length,
-						await ReadManifest(file.StorageId, cancellationToken)));
+					var (manifest, bytes) = await ReadManifest(file.StorageId, cancellationToken);
+					manifestBytes += bytes;
+					if (manifestBytes > Options.Limits.MaxListedManifestBytes)
+					{
+						throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
+							"The manifests in the storage are too large to list.");
+					}
+
+					snapshots.Add(new StoredSnapshot(file.StorageId, store.StoreId, file.Length, manifest));
 				}
 			}
 
@@ -121,8 +131,8 @@ public sealed class SnapshotStore : IDisposable
 		try
 		{
 			store = await OpenActive(key, cancellationToken);
-			var contents = await ReadContents(store, cancellationToken);
 			var objects = await ListObjects(store, cancellationToken);
+			var contents = await ReadContents(store, objects, null, cancellationToken);
 			var items = request.Files.Select(file => new SnapshotDraft.Item(file)).ToList();
 
 			var newContent = new HashSet<string>(StringComparer.Ordinal);
@@ -204,7 +214,7 @@ public sealed class SnapshotStore : IDisposable
 			var (manifest, index, store) = await OpenIndexed(storageId, key, cancellationToken);
 			try
 			{
-				return new SnapshotContent(this, store, manifest, index, Options.Limits);
+				return new SnapshotContent(this, store, manifest, index);
 			}
 			catch
 			{
@@ -219,14 +229,16 @@ public sealed class SnapshotStore : IDisposable
 	}
 
 	/// <summary>
-	/// Reads back and authenticates all content the snapshot refers to. Content that is missing or fails is
+	/// Reads back and authenticates all content the snapshot refers to. An index that <see cref="OpenSnapshotAsync"/>
+	/// refuses makes the snapshot unreadable. Content that is missing or fails is
 	/// reported; an object that fails twice is deleted, so the next snapshot stores that content again instead
 	/// of trusting what is there. Every other snapshot referring to it loses it too, as reported in
 	/// <see cref="SnapshotVerification.AffectedSnapshots"/>.
 	/// </summary>
 	/// <exception cref="SecureSnapshotException">
 	/// <see cref="SecureSnapshotError.WrongKey"/> when the manifest names another key;
-	/// <see cref="SecureSnapshotError.Unsupported"/> for a format this version does not read.
+	/// <see cref="SecureSnapshotError.Unsupported"/> for a format this version does not read;
+	/// <see cref="SecureSnapshotError.TooLarge"/> when the snapshot exceeds the limits.
 	/// </exception>
 	public async Task<SnapshotVerification> VerifySnapshotAsync(
 		string storageId,
@@ -246,7 +258,8 @@ public sealed class SnapshotStore : IDisposable
 				(_, index, store) = await OpenIndexed(storageId, key, cancellationToken);
 			}
 			catch (SecureSnapshotException e) when (e.Error is SecureSnapshotError.Corrupt
-				or SecureSnapshotError.Truncated)
+				or SecureSnapshotError.Truncated
+				or SecureSnapshotError.UnsafePath)
 			{
 				return new SnapshotVerification(false, [], [storageId]);
 			}
@@ -261,12 +274,12 @@ public sealed class SnapshotStore : IDisposable
 				{
 					cancellationToken.ThrowIfCancellationRequested();
 
-					if (!objects.ContainsKey(contentId))
+					if (!objects.TryGetValue(contentId, out var length))
 					{
 						damaged.Add(contentId);
 					}
-					else if (!await ReadsBack(store, contentId, size, buffer, bytesVerified, cancellationToken)
-						&& !await ReadsBack(store, contentId, size, buffer, null, cancellationToken))
+					else if (!await ReadsBack(store, contentId, size, length, buffer, bytesVerified, cancellationToken)
+						&& !await ReadsBack(store, contentId, size, length, buffer, null, cancellationToken))
 					{
 						damaged.Add(contentId);
 						await _storage.DeleteAsync(store.ObjectId(contentId), cancellationToken);
@@ -279,14 +292,16 @@ public sealed class SnapshotStore : IDisposable
 				}
 
 				var affected = new List<string> { storageId };
-				foreach (var snapshot in (await ReadContents(store, cancellationToken)).Snapshots)
-				{
-					if (snapshot.StorageId != storageId
-						&& ContentOf(snapshot.Index).Keys.Any(damaged.Contains))
+				await ReadContents(store,
+					objects,
+					(otherId, other) =>
 					{
-						affected.Add(snapshot.StorageId);
-					}
-				}
+						if (otherId != storageId && other.Entries.Exists(entry => damaged.Contains(entry.ContentId!)))
+						{
+							affected.Add(otherId);
+						}
+					},
+					cancellationToken);
 
 				var entries = index.Entries
 					.Where(entry => damaged.Contains(entry.ContentId!))
@@ -389,21 +404,24 @@ public sealed class SnapshotStore : IDisposable
 				var remaining = 0;
 				foreach (var file in await ListSnapshotFiles(location.Prefix, cancellationToken))
 				{
-					if (await ReadManifest(file.StorageId, cancellationToken) is not null)
+					// The manifest authenticates the snapshot, so a file without a readable one can never be opened.
+					if (!await HasNoManifest(file, cancellationToken))
 					{
 						remaining++;
 						continue;
 					}
 
-					// The manifest authenticates the snapshot, so a file without a readable one can never be opened.
 					await _storage.DeleteAsync(file.StorageId, cancellationToken);
 					removedSnapshots.Add(file.StorageId);
 				}
 
 				if (remaining == 0)
 				{
-					await RemoveStore(location, cancellationToken);
-					removedStores.Add(location.StoreId);
+					if (await RemoveStore(location, cancellationToken))
+					{
+						removedStores.Add(location.StoreId);
+					}
+
 					continue;
 				}
 
@@ -414,16 +432,17 @@ public sealed class SnapshotStore : IDisposable
 					continue;
 				}
 
-				var contents = await ReadContents(store, cancellationToken);
+				var objects = await ListObjects(store, cancellationToken);
+				var contents = await ReadContents(store, objects, null, cancellationToken);
 
 				// What an undecryptable snapshot refers to is unknown, so nothing may be treated as unreferenced.
-				if (contents.Undecryptable.Count > 0)
+				if (contents.HasUndecryptable)
 				{
 					skippedStores.Add(location.StoreId);
 					continue;
 				}
 
-				foreach (var contentId in (await ListObjects(store, cancellationToken)).Keys)
+				foreach (var contentId in objects.Keys)
 				{
 					if (!contents.Live.Contains(contentId))
 					{
@@ -447,6 +466,8 @@ public sealed class SnapshotStore : IDisposable
 	}
 
 	internal IStorageProvider Storage => _storage;
+
+	private long MaxSnapshotPayloadBytes => Options.Limits.MaxContentIndexBytes + SnapshotPayloadOverhead;
 
 	internal void Release()
 	{
@@ -493,8 +514,7 @@ public sealed class SnapshotStore : IDisposable
 	{
 		// Content is taken as stored only when the object has a length a readable snapshot recorded for it.
 		// Anything else in the store may be the leftover of an interrupted run.
-		return objects.TryGetValue(contentId, out storedLength)
-			&& contents.Recorded.Contains((contentId, storedLength));
+		return objects.TryGetValue(contentId, out storedLength) && contents.Stored.Contains(contentId);
 	}
 
 	private void EnsureFormat(RecoveryKey key)
@@ -618,43 +638,107 @@ public sealed class SnapshotStore : IDisposable
 		return objects;
 	}
 
-	private async Task<BackupManifest?> ReadManifest(string storageId, CancellationToken cancellationToken)
+	private async Task<(BackupManifest? Manifest, int Bytes)> ReadManifest(
+		string storageId,
+		CancellationToken cancellationToken)
 	{
 		await using var stream = await _storage.OpenReadAsync(storageId, cancellationToken);
-
-		return stream is null ? null : await Container.ReadManifest(stream, cancellationToken);
+		try
+		{
+			return stream is null
+				? default
+				: await Container.ReadManifest(stream, MaxSnapshotPayloadBytes, cancellationToken);
+		}
+		catch (SecureSnapshotException)
+		{
+			return default;
+		}
 	}
 
-	private async Task<StoreContents> ReadContents(OpenStore store, CancellationToken cancellationToken)
+	// Asked before something is deleted, so a file that is missing, too large or not delivered completely
+	// does not count: that says nothing about what it holds.
+	private async Task<bool> HasNoManifest(StorageObject file, CancellationToken cancellationToken)
+	{
+		if ((await ReadManifest(file.StorageId, cancellationToken)).Manifest is not null)
+		{
+			return false;
+		}
+
+		try
+		{
+			using var complete = await ReadSnapshotFile(file.StorageId, file.Length, cancellationToken);
+
+			return complete is not null
+				&& (await Container.ReadManifest(complete, MaxSnapshotPayloadBytes, cancellationToken))
+				.Manifest is null;
+		}
+		catch (SecureSnapshotException)
+		{
+			return false;
+		}
+	}
+
+	private async Task<MemoryStream?> ReadSnapshotFile(
+		string storageId,
+		long? listedLength,
+		CancellationToken cancellationToken)
+	{
+		await using var stream = await _storage.OpenReadAsync(storageId, cancellationToken);
+		if (stream is null)
+		{
+			return null;
+		}
+
+		var bytes = await BoundedRead.ReadAll(stream,
+				MaxSnapshotPayloadBytes + SnapshotPayloadOverhead,
+				cancellationToken)
+			?? throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The snapshot file is too large.");
+
+		return bytes.Length < listedLength
+			? throw new EndOfStreamException("The storage returned less than it lists.")
+			: new MemoryStream(bytes, false);
+	}
+
+	private async Task<StoreContents> ReadContents(
+		OpenStore store,
+		Dictionary<string, long> objects,
+		Action<string, ContentIndex>? onSnapshot,
+		CancellationToken cancellationToken)
 	{
 		var contents = new StoreContents();
 
 		foreach (var file in await ListSnapshotFiles(store.Prefix, cancellationToken))
 		{
-			BackupManifest manifest;
 			ContentIndex index;
 			try
 			{
-				(manifest, index) = await ReadIndex(store, file.StorageId, cancellationToken);
+				(_, index) = await ReadIndex(store, file.StorageId, file.Length, cancellationToken);
 			}
 			catch (SecureSnapshotException)
 			{
-				if (await ReadManifest(file.StorageId, cancellationToken) is not null)
+				if (!await HasNoManifest(file, cancellationToken))
 				{
-					contents.Undecryptable.Add(file.StorageId);
+					contents.Snapshots.Add(file.StorageId);
+					contents.HasUndecryptable = true;
 				}
 
 				continue;
 			}
 
-			contents.Snapshots.Add(new IndexedSnapshot(file.StorageId, manifest, index));
+			contents.Snapshots.Add(file.StorageId);
+			onSnapshot?.Invoke(file.StorageId, index);
 
 			foreach (var entry in index.Entries)
 			{
-				contents.Live.Add(entry.ContentId!);
-				if (entry.StoredLength is { } storedLength)
+				if (!objects.TryGetValue(entry.ContentId!, out var length))
 				{
-					contents.Recorded.Add((entry.ContentId!, storedLength));
+					continue;
+				}
+
+				contents.Live.Add(entry.ContentId!);
+				if (entry.StoredLength == length)
+				{
+					contents.Stored.Add(entry.ContentId!);
 				}
 			}
 		}
@@ -665,12 +749,12 @@ public sealed class SnapshotStore : IDisposable
 	private async Task<(BackupManifest Manifest, ContentIndex Index)> ReadIndex(
 		OpenStore store,
 		string storageId,
+		long? listedLength,
 		CancellationToken cancellationToken)
 	{
-		await using var stream = await _storage.OpenReadAsync(storageId, cancellationToken)
+		using var stream = await ReadSnapshotFile(storageId, listedLength, cancellationToken)
 			?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot is missing.");
 
-		var limit = Options.Limits.MaxContentIndexBytes + SnapshotPayloadOverhead;
 		using var payload = new MemoryStream();
 		BackupManifest manifest;
 		try
@@ -680,7 +764,7 @@ public sealed class SnapshotStore : IDisposable
 				store.Keys.SnapshotKey,
 				store.RecoveryKeyId,
 				payload,
-				limit,
+				MaxSnapshotPayloadBytes,
 				null,
 				cancellationToken);
 		}
@@ -690,26 +774,35 @@ public sealed class SnapshotStore : IDisposable
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot is damaged.", e);
 		}
 
-		payload.Position = 0;
+		if (!await ZipDirectory.IsWithin(payload, 1, long.MaxValue, cancellationToken))
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot holds more than its index.");
+		}
+
 		ContentIndex index;
 		try
 		{
 			using var inner = new ZipArchive(payload, ZipArchiveMode.Read, true);
-			index = await Container.ReadIndex(inner,
-				store.Keys.Format,
-				Options.Limits.MaxContentIndexBytes,
-				cancellationToken);
+			index = await Container.ReadIndex(inner, store.Keys.Format, Options.Limits, cancellationToken);
 		}
 		catch (Exception e) when (Container.IsMalformedZip(e))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot is damaged.", e);
 		}
 
+		BackupContent.Validate(index, Options.Limits, Options.Limits.MaxSnapshotBytes);
+
 		// Content ids name storage objects, so one that is not a content id could address anything else.
-		if (index.Entries.Any(entry => !ObjectCodec.IsContentId(entry.ContentId) || entry.StoredLength < 0))
+		var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
+		foreach (var entry in index.Entries)
 		{
-			throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
-				"The snapshot refers to content in a way it cannot have written.");
+			if (!ObjectCodec.IsContentId(entry.ContentId)
+				|| entry.StoredLength < 0
+				|| !sizes.TryAdd(entry.ContentId!, entry.Size) && sizes[entry.ContentId!] != entry.Size)
+			{
+				throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
+					"The snapshot refers to content in a way it cannot have written.");
+			}
 		}
 
 		return (manifest, index);
@@ -721,7 +814,7 @@ public sealed class SnapshotStore : IDisposable
 		CancellationToken cancellationToken)
 	{
 		var storeId = EnsureSnapshotId(storageId);
-		var listed = await ReadManifest(storageId, cancellationToken)
+		var listed = (await ReadManifest(storageId, cancellationToken)).Manifest
 			?? throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot cannot be read.");
 		Container.EnsureSupported(listed);
 		if (!string.Equals(listed.RecoveryKeyId, key.Id, StringComparison.Ordinal))
@@ -737,7 +830,7 @@ public sealed class SnapshotStore : IDisposable
 
 		try
 		{
-			var (manifest, index) = await ReadIndex(store, storageId, cancellationToken);
+			var (manifest, index) = await ReadIndex(store, storageId, null, cancellationToken);
 
 			return (manifest, index, store);
 		}
@@ -767,29 +860,47 @@ public sealed class SnapshotStore : IDisposable
 		return storeId;
 	}
 
-	private async Task RemoveStore(StoreLocation location, CancellationToken cancellationToken)
+	// Removes only what a store consists of: anything else in its folder belongs to someone else.
+	private async Task<bool> RemoveStore(StoreLocation location, CancellationToken cancellationToken)
 	{
+		var removed = false;
 		foreach (var folder in (string[])[location.Prefix + OpenStore.ObjectsFolder, location.Prefix])
 		{
 			var objects = await _storage.ListAsync(folder, cancellationToken).ToListAsync(cancellationToken);
 			foreach (var stored in objects)
 			{
-				await _storage.DeleteAsync(stored.StorageId, cancellationToken);
+				if (stored.Name is DocumentName or DocumentCopyName || ObjectCodec.IsContentId(stored.Name))
+				{
+					await _storage.DeleteAsync(stored.StorageId, cancellationToken);
+					removed = true;
+				}
 			}
 		}
+
+		return removed;
 	}
 
 	private async Task<bool> ReadsBack(
 		OpenStore store,
 		string contentId,
 		long size,
+		long storedLength,
 		byte[] buffer,
 		IProgress<long>? progress,
 		CancellationToken cancellationToken)
 	{
 		try
 		{
-			await using var stream = await OpenObject(store, contentId, size, cancellationToken);
+			var stored = await _storage.OpenReadAsync(store.ObjectId(contentId), cancellationToken);
+			if (stored is null)
+			{
+				return false;
+			}
+
+			await using var stream = ObjectCodec.Decode(new CompleteReadStream(stored, storedLength),
+				store.Keys,
+				contentId,
+				size);
 			while (true)
 			{
 				var read = await stream.ReadAsync(buffer, cancellationToken);

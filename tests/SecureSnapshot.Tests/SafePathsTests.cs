@@ -36,6 +36,16 @@ public class SafePathsTests
 		});
 	}
 
+	[TestCase("plugin.exe.")]
+	[TestCase("plugin.exe ")]
+	[TestCase("folder./file")]
+	public void A_name_the_file_system_would_change_does_not_resolve(string path)
+	{
+		var resolved = SafePaths.ResolveInside(Path.GetTempPath(), path);
+
+		Assert.That(resolved, OperatingSystem.IsWindows() ? Is.Null : Does.EndWith(path));
+	}
+
 	[Test]
 	public void A_colon_inside_a_name_is_refused_only_where_it_addresses_a_stream()
 	{

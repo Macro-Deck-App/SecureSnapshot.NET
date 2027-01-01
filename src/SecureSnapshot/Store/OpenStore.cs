@@ -63,20 +63,15 @@ internal sealed record StoreLocation(Guid StoreId, string Prefix, IReadOnlyList<
 	}
 }
 
-internal sealed record IndexedSnapshot(string StorageId, BackupManifest Manifest, ContentIndex Index);
-
+// Holds only ids of objects the storage lists, so it does not grow with what the indexes claim.
 internal sealed class StoreContents
 {
-	public List<IndexedSnapshot> Snapshots { get; } = [];
+	public HashSet<string> Snapshots { get; } = new(StringComparer.Ordinal);
 
-	public List<string> Undecryptable { get; } = [];
+	public bool HasUndecryptable { get; set; }
 
 	public HashSet<string> Live { get; } = new(StringComparer.Ordinal);
 
-	public HashSet<(string ContentId, long StoredLength)> Recorded { get; } = [];
-
-	public bool Contains(string storageId)
-	{
-		return Undecryptable.Contains(storageId) || Snapshots.Exists(snapshot => snapshot.StorageId == storageId);
-	}
+	// Content whose object has the length a readable snapshot recorded for it.
+	public HashSet<string> Stored { get; } = new(StringComparer.Ordinal);
 }

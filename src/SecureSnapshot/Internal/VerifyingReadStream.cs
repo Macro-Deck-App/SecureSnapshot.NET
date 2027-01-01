@@ -13,6 +13,7 @@ internal sealed class VerifyingReadStream : Stream
 
 	private long _read;
 	private bool _verified;
+	private SecureSnapshotException? _failure;
 
 	public VerifyingReadStream(Stream inner, IncrementalHash hash, string expectedDigest, long expectedLength)
 	{
@@ -104,6 +105,12 @@ internal sealed class VerifyingReadStream : Stream
 
 	private void Account(ReadOnlySpan<byte> chunk)
 	{
+		// A caller that goes on after the exception must not see what looks like a regular end.
+		if (_failure is not null)
+		{
+			throw new SecureSnapshotException(_failure.Error, _failure.Message, _failure);
+		}
+
 		if (chunk.IsEmpty)
 		{
 			Verify();
@@ -113,7 +120,7 @@ internal sealed class VerifyingReadStream : Stream
 		_read += chunk.Length;
 		if (_read > _expectedLength)
 		{
-			throw new SecureSnapshotException(SecureSnapshotError.TooLarge,
+			throw _failure = new SecureSnapshotException(SecureSnapshotError.TooLarge,
 				"The content is longer than its recorded size.");
 		}
 
@@ -135,7 +142,7 @@ internal sealed class VerifyingReadStream : Stream
 		var digest = Convert.ToHexStringLower(_hash.GetHashAndReset());
 		if (_read != _expectedLength || !string.Equals(digest, _expectedDigest, StringComparison.OrdinalIgnoreCase))
 		{
-			throw new SecureSnapshotException(SecureSnapshotError.Corrupt,
+			throw _failure = new SecureSnapshotException(SecureSnapshotError.Corrupt,
 				"The content does not match its recorded checksum.");
 		}
 	}

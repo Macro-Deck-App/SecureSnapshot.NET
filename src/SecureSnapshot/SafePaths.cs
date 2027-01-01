@@ -37,8 +37,9 @@ public static class SafePaths
 
 	/// <summary>
 	/// The full path of <paramref name="relativePath"/> under <paramref name="root"/>, or null when it is not a
-	/// safe entry path or would resolve outside the root. Symbolic links already inside the root are not
-	/// resolved, so restore into a directory nothing else writes to.
+	/// safe entry path, would resolve outside the root or would get another name there, as Windows does by
+	/// removing dots and spaces at the end. Symbolic links already inside the root are not resolved, so restore
+	/// into a directory nothing else writes to.
 	/// </summary>
 	public static string? ResolveInside(string root, string? relativePath)
 	{
@@ -48,8 +49,25 @@ public static class SafePaths
 		}
 
 		var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar;
-		var full = Path.GetFullPath(Path.Combine(fullRoot, relativePath!.Replace('/', Path.DirectorySeparatorChar)));
+		var path = fullRoot + relativePath!.Replace('/', Path.DirectorySeparatorChar);
 
-		return full.StartsWith(fullRoot, StringComparison.Ordinal) ? full : null;
+		return string.Equals(Path.GetFullPath(path), path, StringComparison.Ordinal) ? path : null;
+	}
+
+	// The first path that is also a folder of another one. No directory can hold both.
+	internal static string? FindFolderConflict(HashSet<string> paths)
+	{
+		foreach (var path in paths)
+		{
+			for (var end = path.LastIndexOf('/'); end > 0; end = path.LastIndexOf('/', end - 1))
+			{
+				if (paths.Contains(path[..end]))
+				{
+					return path[..end];
+				}
+			}
+		}
+
+		return null;
 	}
 }

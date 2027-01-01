@@ -53,6 +53,8 @@ See [Local machine](#local-machine).
 - **Rollback.** The storage can return an older snapshot or an older object set, or drop the newest
   snapshots. Each snapshot is authentic on its own. Nothing ties snapshots into a sequence, so the library
   cannot tell that a newer one existed.
+- **Blocking garbage collection or a listing.** A snapshot file that cannot be decrypted keeps garbage collection
+  from deleting objects, and too many manifests make a listing fail instead of using up the memory.
 - **Influence on retention.** Manifests are read without a key when snapshots are listed, so the storage can
   change `createdAt` and with it which snapshots retention keeps. It could delete them directly as well.
 
@@ -77,12 +79,20 @@ A backup opened with a key someone else held is read like any other input:
 
 - Paths are relative, use `/`, have no `.` or `..` segment, no drive, no backslash, no NUL and, on Windows,
   no `:`. They must be unique. One bad entry refuses the whole backup before anything is written.
-- Counts, entry sizes, the index size and the archive size are bounded (see the limits in
-  [format.md](format.md#limits)). Every content stream is checked against its recorded size and hash and fails
+- Counts, entry sizes, the index size and the archive size are bounded before memory is used for them (see the
+  limits in [format.md](format.md#limits)). Every content stream is checked against its recorded size and hash and fails
   as soon as it is longer.
 - A content id in a snapshot must be a content id, so it cannot address another storage path.
 - Extraction writes only into an empty or new directory and creates every file, so it never overwrites a
-  file and never follows a symbolic link someone placed there in advance.
+  file and never follows a symbolic link someone placed there in advance. A name the file system would change, like
+  one ending in a dot on Windows, is refused before the first file is written.
+- `LocalStorageProvider` does not follow links below its root, so a store folder from someone else cannot point
+  garbage collection at other files. Another process that swaps a folder for a link in between is not covered.
+
+The content of a snapshot has no default limit. The size of the store says nothing about it, because many entries can
+share one small object. Extraction stops before the first file when the volume has less space than the snapshot
+claims, but it can still fill the volume up to that point. Set `SnapshotLimits.MaxSnapshotBytes` or check
+`ContentBytes` before extracting a snapshot of a store you were given.
 
 What is not prevented: a hostile archive can make the reader decrypt up to 32 GiB to a temporary file before
 it is rejected, and a hostile backup can hold content that is harmful to the application. The library checks
@@ -146,7 +156,10 @@ and deleting the old key makes the old snapshots unreadable for good.
 - Keys are held in managed memory and zeroed when the library is done with them. The runtime may have copied
   them, and an exported key is a .NET string that cannot be zeroed at all.
 - Opening an archive decrypts its payload into a temporary file in the work directory the caller names. It
-  holds plaintext until the content is disposed and is deleted on close, but not if the process dies.
+  holds plaintext until the content is disposed and is deleted on close, but not if the process dies. On Linux and
+  macOS only the user who runs the process can read it.
+- A container read from a stream that cannot seek is copied to the system's temporary directory first. That copy is
+  still encrypted.
 - Extracted files are plaintext on disk, with the permissions of the process.
 - Where the recovery key is kept is the application's decision, for example the operating system's credential
   store. The library does not store it.

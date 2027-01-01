@@ -10,6 +10,11 @@ namespace SecureSnapshot.Storage;
 /// listed object is always complete. The staging directory must be on the same volume as the root for that
 /// rename to be atomic; it defaults to <c>.staging</c> inside the root and is never listed. Files left there
 /// by an interrupted process are removed by <see cref="RemoveIncompleteWrites"/>.
+/// <para>
+/// The root directory may be a symbolic link or a junction, but nothing below it is followed: an operation on
+/// a path that leads through one throws an <see cref="IOException"/>. That protects against a folder someone
+/// else prepared, not against a process that changes it during the operation.
+/// </para>
 /// </remarks>
 public sealed class LocalStorageProvider : IStorageProvider
 {
@@ -120,11 +125,16 @@ public sealed class LocalStorageProvider : IStorageProvider
 
 		try
 		{
+			EnsureNoLink(_staging);
 			Directory.CreateDirectory(_staging);
 
 			if (CanAdopt(request))
 			{
 				File.Move(request.StagedFilePath!, incompletePath);
+
+				// Between two volumes the move is a copy, and on Unix the paths do not show that.
+				await using var moved = new FileStream(incompletePath, FileMode.Open, FileAccess.Write, FileShare.None);
+				moved.Flush(true);
 			}
 			else
 			{
@@ -183,6 +193,7 @@ public sealed class LocalStorageProvider : IStorageProvider
 	/// </summary>
 	public void RemoveIncompleteWrites()
 	{
+		EnsureNoLink(_staging);
 		if (!Directory.Exists(_staging))
 		{
 			return;
@@ -194,7 +205,6 @@ public sealed class LocalStorageProvider : IStorageProvider
 		}
 	}
 
-	// The staged file is only moved, never copied, so its flushed bytes become the object unchanged.
 	private bool CanAdopt(StorageWriteRequest request)
 	{
 		return request.StagedFilePath is not null
@@ -214,12 +224,30 @@ public sealed class LocalStorageProvider : IStorageProvider
 			throw new ArgumentException("The storage id is not valid.", nameof(storageId));
 		}
 
+		EnsureNoLink(path);
+
 		return path;
 	}
 
 	private string? ResolveFolder(string prefix)
 	{
-		return prefix.Length == 0 ? _root : SafePaths.ResolveInside(_root, prefix[..^1]);
+		var path = prefix.Length == 0 ? _root : SafePaths.ResolveInside(_root, prefix[..^1]);
+		EnsureNoLink(path);
+
+		return path;
+	}
+
+	private void EnsureNoLink(string? path)
+	{
+		for (var current = path;
+			current?.Length > _root.Length && current.StartsWith(_root, PathComparison);
+			current = Path.GetDirectoryName(current))
+		{
+			if ((new FileInfo(current).LinkTarget ?? new DirectoryInfo(current).LinkTarget) is not null)
+			{
+				throw new IOException($"'{current}' is a link, which the storage does not follow.");
+			}
+		}
 	}
 
 	private bool IsStaging(string path)

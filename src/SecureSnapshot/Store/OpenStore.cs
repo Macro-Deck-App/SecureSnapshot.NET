@@ -74,4 +74,9 @@ internal sealed class StoreContents
 	public HashSet<string> Live { get; } = new(StringComparer.Ordinal);
 
 	public HashSet<(string ContentId, long StoredLength)> Recorded { get; } = [];
+
+	public bool Contains(string storageId)
+	{
+		return Undecryptable.Contains(storageId) || Snapshots.Exists(snapshot => snapshot.StorageId == storageId);
+	}
 }

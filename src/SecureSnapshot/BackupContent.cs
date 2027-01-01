@@ -62,7 +62,7 @@ public abstract class BackupContent : IAsyncDisposable
 	}
 
 	// Applied to every index before it is handed out: the index is input written by whoever held the key.
-	private protected static void Validate(ContentIndex index, SnapshotLimits limits, long? maxTotalBytes)
+	internal static void Validate(ContentIndex index, SnapshotLimits limits, long? maxTotalBytes)
 	{
 		if (index.Entries.Count > limits.MaxEntries)
 		{

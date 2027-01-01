@@ -108,6 +108,10 @@ public sealed class SnapshotStore : IDisposable
 		ArgumentNullException.ThrowIfNull(request);
 		EnsureFormat(key);
 		SnapshotSource.EnsureDistinctPaths(request.Files, nameof(request));
+		if (request.Files.Count > Options.Limits.MaxEntries)
+		{
+			throw new SecureSnapshotException(SecureSnapshotError.TooLarge, "The snapshot holds too many entries.");
+		}
 
 		await _gate.WaitAsync(cancellationToken);
 		OpenStore? store = null;
@@ -693,7 +697,7 @@ public sealed class SnapshotStore : IDisposable
 				Options.Limits.MaxContentIndexBytes,
 				cancellationToken);
 		}
-		catch (InvalidDataException e)
+		catch (Exception e) when (Container.IsMalformedZip(e))
 		{
 			throw new SecureSnapshotException(SecureSnapshotError.Corrupt, "The snapshot is damaged.", e);
 		}

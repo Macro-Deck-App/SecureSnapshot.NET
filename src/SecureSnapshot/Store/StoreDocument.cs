@@ -60,7 +60,8 @@ internal sealed class StoreDocument
 
 	public byte[]? TryOpen(RecoveryKey recoveryKey)
 	{
-		if (Version != CurrentVersion)
+		// The document is input: a property that is null in the JSON is null here as well.
+		if (Version != CurrentVersion || Salt is null || Nonce is null || Ciphertext is null || Tag is null)
 		{
 			return null;
 		}

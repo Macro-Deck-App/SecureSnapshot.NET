@@ -42,6 +42,8 @@ public sealed class EncryptingStream : Stream
 		_ciphertext = new byte[header.ChunkSize];
 	}
 
+	internal long BytesWritten { get; private set; } = StreamHeader.TotalBytes;
+
 	public override bool CanRead => false;
 
 	public override bool CanSeek => false;
@@ -112,6 +114,13 @@ public sealed class EncryptingStream : Stream
 		_destination.Flush();
 	}
 
+	// Ends the stream without its final segment, so disposal after a failure leaves data no reader accepts
+	// instead of a valid stream that is shorter than it should be.
+	internal void Abort()
+	{
+		_finished = true;
+	}
+
 	public override void Flush()
 	{
 		_destination.Flush();
@@ -170,6 +179,7 @@ public sealed class EncryptingStream : Stream
 		_destination.Write(ciphertext);
 		_destination.Write(_tag);
 
+		BytesWritten += _pending + _tag.Length;
 		_segment++;
 		_pending = 0;
 	}

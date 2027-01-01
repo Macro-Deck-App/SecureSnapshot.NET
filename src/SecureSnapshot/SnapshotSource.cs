@@ -20,6 +20,12 @@ public sealed class SnapshotSource
 			throw new ArgumentException($"'{path}' is not a safe relative entry path.", nameof(path));
 		}
 
+		// JSON and ZIP replace what UTF-8 cannot hold, so the entry would come back under another name.
+		if (!IsWellFormed(path))
+		{
+			throw new ArgumentException("The path holds half of a surrogate pair.", nameof(path));
+		}
+
 		Path = path;
 		Open = open;
 	}
@@ -48,6 +54,30 @@ public sealed class SnapshotSource
 				throw new ArgumentException($"'{source.Path}' is listed more than once.", parameterName);
 			}
 		}
+
+		foreach (var path in seen)
+		{
+			for (var end = path.LastIndexOf('/'); end > 0; end = path.LastIndexOf('/', end - 1))
+			{
+				if (seen.Contains(path[..end]))
+				{
+					throw new ArgumentException($"'{path[..end]}' is listed as a file and as a folder.", parameterName);
+				}
+			}
+		}
+	}
+
+	private static bool IsWellFormed(string value)
+	{
+		for (var i = 0; i < value.Length; i++)
+		{
+			if (char.IsSurrogate(value[i]) && !(i + 1 < value.Length && char.IsSurrogatePair(value[i], value[++i])))
+			{
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	public static SnapshotSource FromFile(

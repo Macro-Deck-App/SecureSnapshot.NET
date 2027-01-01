@@ -13,7 +13,7 @@ internal static class SnapshotFile
 		StoreKeys keys,
 		CancellationToken cancellationToken)
 	{
-		var manifestBytes = SnapshotJson.Serialize(manifest);
+		var manifestBytes = Container.SerializeManifest(manifest);
 
 		using var outer = new ZipArchive(destination, ZipArchiveMode.Create, true);
 		await using var encryptor = await Container.BeginWrite(outer,
